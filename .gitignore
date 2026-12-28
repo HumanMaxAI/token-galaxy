@@ -1,6 +1,7 @@
 # Local usage data and exports never go into Git.
 /data/
 # Exported usage files kept anywhere else are ignored too.
+token-galaxy.html
 *_usage.json
 *_usage*.csv
 usage_data_*
