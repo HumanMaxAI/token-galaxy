@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Token Galaxy Insights</title>
+<style>
+html,body{margin:0;background:transparent}
+#i{--s:#0d0f16;--t:#eceae6;--m:#a3a6b0;--g:#242833;background:#05060a;color:var(--t);border-radius:10px;padding:16px;font:13px/1.45 system-ui,sans-serif;container-type:inline-size}
+#i *{box-sizing:border-box}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:12px}.top b{font-size:15px;font-weight:600;margin-right:auto}
+.seg{display:flex;background:#12141b;border-radius:8px;padding:3px}.seg span{padding:3px 10px;color:var(--m);font-size:12.5px;border-radius:6px}.seg .on{background:#2a2e3a;color:var(--t)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.c{background:var(--s);border-radius:8px;padding:14px;min-width:0;position:relative}.w{grid-column:1/-1}
+h2{font-size:13px;font-weight:600;margin:0}.sub{color:var(--m);font-size:12px;margin:1px 0 12px}
+.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k strong{display:block;font-size:22px;font-weight:600;line-height:1.25}.k span{color:var(--m);font-size:12px}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:10px;font-size:12px;color:#c9cad0}.lg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.cols{display:flex;gap:4px;height:170px}.col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;min-width:0}.col i{display:block;min-height:0}.col i:first-child{border-radius:3px 3px 0 0}
+.x{display:flex;gap:4px;margin-top:5px;color:var(--m);font-size:11px}.x span{flex:1;text-align:center;min-width:0}
+.v{font-size:11px;text-align:center;color:#c9cad0;white-space:nowrap;margin-bottom:2px}
+.r{display:grid;grid-template-columns:112px 1fr 34px;gap:8px;align-items:center;height:21px;font-size:12px}.r span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r i{display:block;height:10px;border-radius:0 4px 4px 0;background:#338ced}.r em{font-style:normal;text-align:right;color:#c9cad0;font-variant-numeric:tabular-nums}.r.t{grid-template-columns:minmax(0,112px) minmax(0,1fr) 76px 38px}.r.t i{max-width:100%}.r.t em{min-width:0;white-space:nowrap}
+.h{display:grid;grid-template-columns:30px repeat(24,minmax(0,1fr));gap:2px;font-size:11px;color:var(--m)}.h i{display:block;height:18px;border-radius:2px}.h span{white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}th{font-weight:400;color:var(--m);text-align:right;padding:0 0 6px}td{text-align:right;padding:7px 0;border-top:1px solid var(--g)}th:first-child,td:first-child{text-align:left}
+#tip{position:fixed;pointer-events:none;background:#1a1d27;color:var(--t);border:1px solid #343948;border-radius:6px;padding:6px 9px;font-size:12px;white-space:pre;display:none;z-index:9}
+[data-t]:hover{filter:brightness(1.25)}
+@container (max-width:560px){.grid{grid-template-columns:minmax(0,1fr)}.k{grid-template-columns:repeat(2,minmax(0,1fr))}.x .o{visibility:hidden}.v{font-size:9px}.r.t{grid-template-columns:minmax(0,1fr) minmax(24px,1fr) 68px 34px;gap:6px;font-size:11px}}
+</style>
+<div id="i"><div class="top"><b>Token Galaxy</b><div class="seg"><span>Galaxy</span><span class="on">Insights</span></div></div><div class="grid" id="q"></div></div><div id="tip"></div>
+<script>
+const DATA=/*DATA*/{rows:[],hours:[],tools:[],spend:[]};
+const Q=document.getElementById('q'),M=n=>(n/1e6).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+'M',P=x=>(x*100).toFixed(x<.1&&x>0?1:0)+'%';
+const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const lab=m=>/^claude/.test(m)?'Anthropic':/^(gpt|codex)/.test(m)?'OpenAI':/^deepseek/.test(m)?'DeepSeek':/^grok/.test(m)?'xAI':/^(cursor|composer|github_bugbot)/.test(m)?'Cursor':'Other';
+const open=m=>/^(deepseek|glm|kimi)/.test(m);
+const nm=m=>m.replace(/^claude-/,'').replace(/^deepseek-/,'DeepSeek ').replace(/^gpt-/,'GPT-').replace(/-(\d)-(\d)$/,' $1.$2').replace(/([a-z\d])-(?=[a-z\d])/gi,'$1 ').replace(/(^| )([a-z])/g,(a,b,c)=>b+c.toUpperCase());
+const LC={DeepSeek:'#00a888',Anthropic:'#e76624',OpenAI:'#338ced',xAI:'#d28e05',Cursor:'#9887ef',Other:'#7d8190'},LO=Object.keys(LC);
+const R=DATA.rows.filter(r=>r[3]>0),mo=[...new Set(R.map(r=>r[0].slice(0,7)))].sort(),mn=m=>new Date(m+'-15').toLocaleString('en-US',{month:'short'});
+const by=(f)=>{const o={};for(const r of R){const m=r[0].slice(0,7),k=f(r);(o[m]??={})[k]=(o[m][k]||0)+r[3];}return o};
+const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
+const card=(t,s,b,w)=>Q.insertAdjacentHTML('beforeend',`<section class="c ${w?'w':''}"><h2>${t}</h2><p class="sub">${s}</p>${b}</section>`);
+const X=a=>`<div class="x">${a.map((m,i)=>`<span class="${a.length>8&&i%2?'o':''}">${mn(m)}</span>`).join('')}</div>`;
+const LG=(ks,c)=>`<div class="lg">${ks.map(k=>`<span><i style="background:${c[k]}"></i>${k}</span>`).join('')}</div>`;
+const stack=(o,ks,c)=>`<div class="cols">${mo.map(m=>{const t=sum(o[m]);return `<div class="col">${ks.filter(k=>o[m][k]).map(k=>`<i data-t="${mn(m)} · ${k}\n${P(o[m][k]/t)} · ${M(o[m][k])}" style="background:${c[k]};flex:${o[m][k]/t} 0 0"></i>`).join('')}</div>`}).join('')}</div>${X(mo)}${LG(ks,c)}`;
+const tot=R.reduce((a,r)=>a+r[3],0),ti=DATA.tools.reduce((a,t)=>a+t.input,0),tc=DATA.tools.reduce((a,t)=>a+t.cached,0),usd=DATA.spend.reduce((a,s)=>a+s.usd,0);
+Q.insertAdjacentHTML('beforeend',`<section class="c w k"><div><strong>${M(tot)}</strong><span>tokens recorded</span></div><div><strong>${new Set(R.map(r=>r[2])).size}</strong><span>models used</span></div><div><strong>${(tc/ti*100).toFixed(1)}%</strong><span>of input read from cache</span></div><div><strong>$${usd.toFixed(2)}</strong><span>open-weight cost (DeepSeek)</span></div></section>`);
+const byModel={};for(const r of R){const m=r[2],e=byModel[m]??={t:0,f:r[0]};e.t+=r[3];if(r[0]<e.f)e.f=r[0]}
+const tsh=x=>x>0&&x<.01?'<1%':P(x),tm=Object.entries(byModel).sort((a,b)=>b[1].t-a[1].t||a[0].localeCompare(b[0])),tall=tm.length,ttop=tm.slice(0,10),tsum=ttop.reduce((a,[,e])=>a+e.t,0),tmax=ttop[0]?.[1].t||1,tlab=tall===0?'0 models':tall===1?'1 model':tall<=10?`All ${tall} models`:`${ttop.length} of ${tall} models`;
+card('Top models',`${tlab}, ${tall?tsh(tsum/tot):'0%'} of all tokens`,ttop.map(([m,e])=>{const sh=e.t/tot;return `<div class="r t" data-t="${E(m)}\n${e.t.toLocaleString('en-US')} tokens · ${tsh(sh)} · first used ${e.f}"><span>${E(nm(m))}</span><i style="width:${e.t/tmax*100}%"></i><em>${M(e.t)}</em><em>${tsh(sh)}</em></div>`}).join(''),1);
+card('Share by lab','Who made the models, share of monthly tokens',stack(by(r=>lab(r[2])),LO,LC),1);
+const first={};for(const r of R){if(!first[r[2]]||r[0]<first[r[2]])first[r[2]]=r[0]}
+const qn=d=>'Q'+(Math.floor((+d.slice(5,7)-1)/3)+1),GC={Q4:'#9dc8f7',Q3:'#519ced',Q2:'#2370cd',Q1:'#1757ac'};
+card('Model turnover','Monthly tokens by the quarter you first used each model',stack(by(r=>qn(first[r[2]])),['Q4','Q3','Q2','Q1'],GC));
+const op=by(r=>open(r[2])?'y':'n');
+card('Open-weight share','DeepSeek, GLM and Kimi, share of monthly tokens',`<div class="cols">${mo.map(m=>{const p=(op[m].y||0)/sum(op[m]);return `<div class="col" data-t="${mn(m)}\n${P(p)} · ${M(op[m].y||0)}"><div class="v">${p?p<.01?"&lt;1%":P(p):""}</div><i style="height:${p*145}px;background:#00a888;border-radius:3px 3px 0 0"></i></div>`}).join('')}</div>${X(mo)}`);
+const wk={};for(const r of R){const d=new Date(r[0]+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);const k=d.toISOString().slice(0,10);(wk[k]??={})[r[2]]=(wk[k][r[2]]||0)+r[3]}
+const wc={};for(const w of Object.values(wk)){const t=sum(w);for(const k in w)if(w[k]/t>=.01)wc[k]=(wc[k]||0)+1}
+const tw=Object.entries(wc).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,10),mx=tw[0]?.[1]||1;
+card('Staying power',`Weeks a model held at least 1% of tokens, of ${Object.keys(wk).length} active weeks`,tw.map(([m,n])=>`<div class="r" data-t="${E(m)}\n${n} weeks · first used ${first[m]}"><span>${E(nm(m))}</span><i style="width:${n/mx*100}%"></i><em>${n}</em></div>`).join(''));
+const sm=Math.max(...DATA.spend.map(s=>s.usd),1);
+card('Open-weight cost','DeepSeek platform charges per month, USD',`<div class="cols">${DATA.spend.map(s=>`<div class="col" data-t="${mn(s.month)}\n$${s.usd.toFixed(2)} · ${M(s.tokens)}\n$${(s.usd/s.tokens*1e6).toFixed(4)} per 1M tokens"><div class="v">$${s.usd.toFixed(s.usd<10?1:0)}</div><i style="height:${s.usd/sm*145}px;background:#00a888;border-radius:3px 3px 0 0"></i></div>`).join('')}</div>${X(DATA.spend.map(s=>s.month))}`);
+const ramp=['#12151e','#0e3d7e','#1757ac','#2370cd','#338ced','#6aabf1','#b6d5f8'],hm=Math.max(...DATA.hours.flat(),1),D7=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+card('Weekly rhythm','Days with any agent activity in that hour, local time',`<div class="h">${DATA.hours.map((r,w)=>`<span>${D7[w]}</span>`+r.map((n,h)=>`<i data-t="${D7[w]} ${String(h).padStart(2,'0')}:00\nactive on ${n} days" style="background:${ramp[n?Math.ceil(n/hm*6):0]}"></i>`).join('')).join('')}<span></span>${[...Array(24)].map((_,h)=>`<span>${h%6?'':h}</span>`).join('')}</div><div class="lg"><span>0</span>${ramp.map(c=>`<i style="background:${c};margin:4px -10px 0 0;width:14px"></i>`).join('')}<span style="margin-left:8px">${hm} days</span></div>`,1);
+card('How each tool works','Per model call. Cursor is left out because it logs whole requests, not calls',`<table><tr><th>Tool</th><th>Calls</th><th>Input / call</th><th>Output / call</th><th>From cache</th></tr>${DATA.tools.map(t=>`<tr><td>${t.agent}</td><td>${t.calls.toLocaleString('en-US')}</td><td>${Math.round(t.input/t.calls/1e3)}K</td><td>${Math.round(t.output/t.calls).toLocaleString('en-US')}</td><td>${(t.cached/t.input*100).toFixed(1)}%</td></tr>`).join('')}</table>`,1);
+const T=document.getElementById('tip');document.addEventListener('pointermove',e=>{const t=e.target.closest?.('[data-t]');if(!t){T.style.display='none';return}T.textContent=t.dataset.t;T.style.display='block';T.style.left=Math.min(e.clientX+12,innerWidth-T.offsetWidth-6)+'px';T.style.top=Math.max(4,e.clientY-T.offsetHeight-10)+'px'});
+</script></html>

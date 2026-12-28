@@ -1,0 +1,11 @@
+{
+  "name": "token-galaxy-dev-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:standalone": "node tools/build-standalone.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,236 @@
+# Token Galaxy
+
+Token Galaxy as an Orca sidebar panel: import user-selected, sanitized
+Codex / Claude Code usage summary JSON, view it as a Canvas 2D streamgraph
+(Galaxy or Classic) on the shared pure geometry, and switch to an **Insights**
+page with nine responsive summary blocks. No worker, no network, no log
+scanning, no estimated cost model, no animation, no WebGL.
+
+## What is kept
+
+Only the fields needed for the chart are normalized and stored: `date`,
+`agent`, `model`, `total_tokens`, `coverage`, `timezone`, plus a content
+fingerprint (`sourceId`). `provider`, `session`, `summary`, `diagnostics` and
+any other input fields are ignored and never persisted.
+
+- Codex exports without a top-level `agent` field ask the user to choose an
+  agent; the agent is never guessed from model names.
+- The same file imported twice is a no-op.
+- A newer export for the same agent that covers an existing source's range
+  replaces that source instead of accumulating.
+- Partial overlaps, a narrower export inside an existing range, and different
+  timezones are conflicts: the import is refused with a reason and existing
+  data is unchanged.
+- Input limits: 2 MiB and 20,000 `daily_by_model` rows. Invalid dates, negative
+  or non-integer tokens, summary-only input, and HTML markup in model names
+  are rejected.
+- All data lives in this plugin's own storage (`storage:own`); the dataset is
+  stored under one key and an installed bundle's optional insights string
+  under another. A failed write keeps/restores the previous snapshot and shows
+  an error.
+
+## Panel
+
+The panel follows the layout in `docs/design-prototype.html`:
+
+- Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
+  Galaxy), and **Import JSON**. The chart's segmented controls only appear on
+  the Galaxy page. With no data both pages show only the same import entry and
+  one sentence; no demo data.
+- **Insights** page follows `docs/insights-prototype.html` and has nine blocks:
+  four totals (tokens recorded, models used, cache share, and open-weight cost
+  from DeepSeek), **Top models**, **Share by lab**, **Model turnover**,
+  **Open-weight share**, **Staying power**, **Open-weight cost**,
+  **Weekly rhythm**, and **How each tool works**. At panel widths of
+  560 px or less the grid becomes a single column. Hovering or
+  keyboard-focusing any bar, segment, row, or heat-map cell shows the exact
+  numbers in a tooltip.
+- The totals, Top models, Share by lab, Model turnover, Open-weight share and
+  Staying power blocks are computed from the panel's imported dataset by pure
+  functions in `src/data/insights.ts` (no Orca imports). Top models is a
+  full-width bar list of the ten highest-token models (merged across tools,
+  ties by model name), showing tokens, share of all tokens and the first-use
+  date on hover or keyboard focus, with a subtitle such as
+  `10 of 49 models, 88% of all tokens`. A company always keeps the same
+  color; month and quarter labels include the year when the data crosses a
+  year, so e.g. Q1 2026 and Q1 2027 never merge.
+- Open-weight cost (DeepSeek platform charges), Weekly rhythm and How each
+  tool works come from the optional
+  `insights` JSON string on `DEFAULT_BUNDLE` in `src/panel/default-data.ts`:
+  `{"hours":number[7][24],"tools":[{"agent","input","cached","output","calls"}],"spend":[{"month":"YYYY-MM","usd","tokens"}]}`.
+  A `null` `usd` means the export has no cost data for that month: it is shown
+  as "—" with no bar, while `0` is a real zero.
+  Monday is row 0 of `hours`, whose values are the number of days with
+  activity in that weekday/hour. The field is validated section by section:
+  malformed JSON or a wrong-shaped section hides only the affected blocks
+  (never showing 0 or invented bars), and all names are rendered with
+  `textContent`. Missing sections are never shown as zero.
+- Four segmented controls: **Tokens / Balanced / Share**, **By model / By agent**,
+  **Week / Month**, **Galaxy / Classic**. Default: Balanced, By model, **Month**,
+  Galaxy. Every toggle keeps the total unchanged.
+- **Tokens** keeps band heights strictly proportional to raw totals with one
+  global scale; **Balanced** (default) compresses each period's total height to
+  `sqrt(period total / highest period total) × the Tokens maximum height` while
+  splitting it by true shares; **Share** normalizes each recorded period to the
+  full band room (empty periods stay empty). Tooltips, totals, shares and
+  keyboard values always use the real numbers, and Balanced prepends
+  `Balanced: heights are compressed, hover for real numbers · ` to the summary.
+- When the chart data crosses calendar years, the Galaxy and Classic timeline
+  labels the first displayed tick and each new year (for example `Jan 2027`),
+  skips ordinary months first when space is tight, shows both years in the
+  summary range, and includes years in weekly tooltips. Charts within a single
+  calendar year are unchanged.
+- Hover/click tooltip shows the true period, model/agent, token count and
+  share; empty periods show `No records`. Arrow keys move across periods and
+  series (Left/Right period, Up/Down series).
+- Legend buttons isolate a series and show **Show all** to restore; clicking
+  the isolated button again also restores. Untruncated legends show `+N more`.
+- Missing periods break the bands and draw the dotted center marker; they are
+  never filled or reported as 0%.
+- **Import JSON** opens the existing import flow: file picker, paste-JSON
+  fallback, size/limits hint, and the explicit agent chooser when a file omits
+  `agent`. **Clear data** lives in the same panel and requires an inline
+  confirmation before deleting this plugin's stored drawing data.
+- `src/panel/default-data.ts` is intentionally empty in this repository
+  (`{ id: string; files: string[]; insights?: string }`). An installed copy may
+  replace `DEFAULT_BUNDLE` with an `id`, JSON `files`, and an optional
+  `insights` JSON string; on startup a new id imports each file through the
+  existing import rules without a dialog, skips invalid/conflicting files with
+  one notice, and saves the dataset, insights string and applied id together
+  (rolling both back on a failed write). Clear data removes the dataset and
+  insights but keeps the applied id, so reopening both pages stays empty. An
+  upgraded package that keeps the same id and only adds or changes `insights`
+  applies just the new insights string without re-importing files, and does
+  nothing after Clear data because there is no dataset to show.
+- Model names are always plain text (`textContent`). Models and agents listed
+  in the design keep the exact design RGB values; any other name gets a
+  deterministic color derived from its own name. The prototype's screenshot
+  URL parameters are not implemented.
+- `deepseek` is shown as **DeepSeek Harness** with a green agent color and
+  `cursor` as **Cursor** with a gray-purple agent color; models starting with
+  `deepseek` use names such as **DeepSeek Flash**, **DeepSeek V4 Pro** and
+  **DeepSeek V4 Flash** with distinct green-family colors.
+- Every displayed token quantity uses millions through `formatTokens` in
+  `src/render/format.ts` (for example `3,367.2M`, `0.012M`, `<0.001M`, `0M`);
+  internal totals and shares still use raw integer values.
+
+## Modules
+
+- `src/data/import.ts`: validation, normalization, fingerprinting,
+  deduplication, replacement and conflicts.
+- `src/data/aggregate.ts`: Monday-start weeks and calendar months, grouped by
+  model or agent; empty periods stay empty (`recorded: false`, share `null`).
+- `src/data/geometry.ts`: pure Tokens / Balanced / Share band geometry using monotone
+  PCHIP interpolation, exact at bucket midpoints, with runs broken at empty
+  periods. Optional `roomScale` (default 1) lets the panel match the design's
+  86% band room while keeping the prototype centerline range.
+- `src/data/insights.ts`: pure Insights calculations, independent of Orca:
+  lab/open-weight classification, top-model ranking, monthly lab and
+  first-use-quarter stacks, open-weight share, >=1% weekly staying power,
+  totals, and section-by-section validation of the optional `insights` JSON
+  (hours, tools, spend), with year-aware month/quarter labels and tooltip
+  formatting.
+- `src/render/`: drawing and label/tooltip helpers, with no `orca` imports:
+  `galaxy.ts` (Canvas 2D particle renderer), `classic.ts`, `empty.ts`,
+  `labels.ts`, `tooltip.ts`, `colors.ts`, `format.ts`, `order.ts`.
+- `src/panel/controller.ts`: DOM-free panel state and atomic storage writes.
+- `src/panel/app.ts` + `styles.css`: shared Galaxy/Insights DOM, responsive
+  redraw and event wiring; `src/panel/index.ts` is the Orca plugin entry, and
+  `src/panel/plugin-ui.ts` holds the plugin-only Import JSON / Clear data UI.
+  `src/standalone/index.ts` and `src/standalone/payload.ts` mount the same
+  `app.ts` code for the offline single-page HTML; the build-time esbuild tool
+  (`tools/build-standalone.mjs`) bundles that source into
+  `token_galaxy/standalone_template.html`.
+
+## Browser test page and visual comparison
+
+`tests/browser/panel.html` is a test-only page (never referenced by the
+manifest). It defines a fake `window.orca.storage` backed by `localStorage`
+before loading the compiled panel module.
+
+For the headless screenshot run, the plugin was compiled to a temporary folder
+outside the repo with `tsc -p tsconfig.json --noEmit false --outDir <tmp>`,
+`styles.css` and the test page were copied next to the emitted files, and a
+local static server resolved extensionless imports to `.js`. A headless
+Chromium (no window, no desktop control) loaded synthetic data only and
+captured 320 px and 900 px screenshots for Month, Week, Share, By agent,
+Classic, tooltip, empty-period tooltip and the empty state, plus same-width
+reference screenshots of `docs/design-prototype.html` with the same synthetic
+rows.
+
+Screenshots were generated outside the repository during verification and are
+not kept in the repository.
+
+Comparison notes (320 px and 900 px):
+
+- By-agent pixels are identical; Classic differs by 1 pixel at 900 px and a few
+  sub-pixel anti-aliasing pixels at 320 px; Month, Share and tooltip differ by
+  at most ~0.06% of pixels (sub-pixel label/edge anti-aliasing).
+- Week Galaxy has the same band geometry, colors, labels and summary, but its
+  particle stipple pattern differs: the prototype stores geometry samples in
+  `Float32Array` and the existing shared geometry uses `Float64Array`, so a few
+  random particle-count thresholds land differently and the fixed-seed stream
+  diverges afterwards. No values, shapes or layout differ.
+- Intentional differences from the prototype: the prototype has no empty
+  state; its Import JSON button is inert and it has no clear confirmation;
+  unlisted models fall back to one gray in the prototype while this plugin
+  gives each a stable distinct color; the tooltip may wrap at very narrow
+  widths so it is never clipped.
+
+Draw timing measured inside the headless browser for a full redraw
+(aggregation, geometry, canvas, labels, legend; no console logging):
+
+| Viewport | DPR | Galaxy | Classic |
+|---|---|---|---|
+| 900 px | 1x | 25.5–28.4 ms | 0.9–1.6 ms |
+| 900 px | 2x | 92.0–111.2 ms | 1.0–3.0 ms |
+| 320 px | 1x | 7.0–8.5 ms | 0.5–1.2 ms |
+| 320 px | 2x | 25.8–29.5 ms | 0.8–1.1 ms |
+
+These are headless Chromium measurements on macOS (Linux and Windows are not
+tested yet), not a benchmark of the real Orca panel; they are reported as
+measured.
+
+## Usage scripts
+
+The four local usage collectors (`scripts/claude_usage.py`,
+`scripts/codex_usage.py`, `scripts/deepseek_usage.py`,
+`scripts/cursor_usage.py`) add a top-level `"active_hours"` array: sorted,
+deduplicated local `"YYYY-MM-DDTHH"` hours (in `--timezone`) for records that
+count toward usage. `scripts/deepseek_platform.py` adds a top-level `"spend"`
+array with monthly `{"month":"YYYY-MM","usd","tokens"}`: USD `cost` values from
+`cost*.csv` (other currencies ignored) and token amounts from `amount*.csv`
+rows whose `type` ends in `tokens`; `usd` is `null` for a month with no valid
+USD cost row. Passing both a zip export and its unpacked
+folder counts each row once. All other existing output fields and values are
+unchanged.
+
+## Develop and test
+
+```sh
+orca plugin types .
+tsc -p .
+orca plugin test .
+orca plugin check .
+orca plugin validate .
+```
+
+`tsconfig.json` mirrors `.orca/types/tsconfig.json` without TypeScript 5-only
+options so the system `tsc` (4.9) also passes. `fixtures/` contains synthetic
+data only; tests use temporary `HOME` folders and synthetic input, and never
+read real usage exports.
+
+The Python package tests run from the repository root:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+The standalone template is rebuilt with
+`npm ci && npm run build:standalone` (development-time Node.js and esbuild
+only), and `docs/screenshot.png` and `docs/insights.png` are regenerated from
+fictional demo data with `python3 tools/make-screenshot.py`.
+
+## License
+
+MIT License, Copyright (c) 2026 HumanMaxAI. See the repository root `LICENSE`.

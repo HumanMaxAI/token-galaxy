@@ -1,0 +1,49 @@
+{
+  "timezone": "Asia/Singapore",
+  "coverage": { "from": "2026-12-07", "to": "2026-12-16" },
+  "summary": {
+    "total_tokens": 240000,
+    "input_tokens": 190000,
+    "output_tokens": 50000
+  },
+  "diagnostics": {
+    "note": "synthetic fixture without a top-level agent field; not real user data"
+  },
+  "daily_by_model": [
+    {
+      "date": "2026-12-07",
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "session": "synthetic-e",
+      "total_tokens": 80000
+    },
+    {
+      "date": "2026-12-08",
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "session": "synthetic-f",
+      "total_tokens": 60000
+    },
+    {
+      "date": "2026-12-10",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "session": "synthetic-g",
+      "total_tokens": 30000
+    },
+    {
+      "date": "2026-12-14",
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "session": "synthetic-h",
+      "total_tokens": 50000
+    },
+    {
+      "date": "2026-12-16",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "session": "synthetic-i",
+      "total_tokens": 20000
+    }
+  ]
+}

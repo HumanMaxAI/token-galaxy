@@ -1,0 +1,17 @@
+# Local usage data and exports never go into Git.
+/data/
+# Exported usage files kept anywhere else are ignored too.
+*_usage.json
+*_usage*.csv
+usage_data_*
+usage-events-*.csv
+codex_usage_export/
+
+.orca/
+node_modules/
+.DS_Store
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc

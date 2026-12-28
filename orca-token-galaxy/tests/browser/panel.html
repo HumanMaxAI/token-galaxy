@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Token Galaxy panel browser test harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      Test-only harness. It is never loaded by the plugin manifest. Before the
+      panel module runs, this page defines a fake window.orca with the storage
+      interface the panel uses, backed by localStorage so reloads keep data.
+    -->
+    <script>
+      ;(() => {
+        const prefix = 'tg-browser-test:'
+        const storage = {
+          async get(key) {
+            try {
+              const raw = localStorage.getItem(prefix + key)
+              return raw === null ? null : JSON.parse(raw)
+            } catch {
+              return null
+            }
+          },
+          async set(key, value) {
+            localStorage.setItem(prefix + key, JSON.stringify(value))
+          },
+          async delete(key) {
+            localStorage.removeItem(prefix + key)
+          },
+          async keys() {
+            return Object.keys(localStorage)
+              .filter((key) => key.startsWith(prefix))
+              .map((key) => key.slice(prefix.length))
+          },
+          onDidChange() {
+            return { dispose() {} }
+          }
+        }
+        window.orca = { storage }
+        window.__tgBrowserTest = { storage, prefix }
+      })()
+    </script>
+    <script type="module" src="../../src/panel/index.js"></script>
+  </body>
+</html>

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "token-galaxy"
+version = "0.3.0"
+description = "Generate one offline Token Galaxy HTML page from local AI coding usage records"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "HumanMaxAI" }]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/HumanMaxAI/token-galaxy"
+Repository = "https://github.com/HumanMaxAI/token-galaxy"
+
+[project.scripts]
+token-galaxy = "token_galaxy.cli:main"
+
+[tool.setuptools]
+packages = ["token_galaxy"]
+
+[tool.setuptools.package-data]
+token_galaxy = ["standalone_template.html"]

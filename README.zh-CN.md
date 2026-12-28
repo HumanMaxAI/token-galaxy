@@ -1,0 +1,140 @@
+# Token Galaxy
+
+[English](README.md) | 简体中文
+
+Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness 和 Cursor 的 token 用量，
+生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
+
+![Token Galaxy 独立页面的 Galaxy 视图](docs/screenshot.png)
+
+*演示数据（demo data）：覆盖 12 个月、4 种工具、13 个公开模型名的虚构用量，
+由 `tools/make-screenshot.py` 生成并在无窗口浏览器中渲染。*
+
+```sh
+python3 -m pip install git+https://github.com/HumanMaxAI/token-galaxy
+token-galaxy
+```
+
+需要 Python 3.11 或更高版本。仅在 macOS 上测试过；Linux 和 Windows 尚未测试
+（not tested yet）。运行时没有第三方依赖，`python3 -m token_galaxy` 等价于
+`token-galaxy`。命令会用默认浏览器打开生成的页面，加 `--no-open` 可以不打开。
+从 git 地址或本地目录安装时，pip 可能会下载 `setuptools` 用于构建；安装后的
+包没有运行时依赖，也不发起网络请求。
+
+## Insights
+
+**Insights** 页面用九块汇总展示同一份用量：四个总数、Top models、Share by
+lab、Model turnover、Open-weight share、Staying power、Open-weight cost（提供
+DeepSeek 平台导出时出现）、Weekly rhythm 和 How each tool works。把鼠标悬停或
+键盘聚焦在任意条形、行或热力图格子上，可以看到精确数字。
+
+![Token Galaxy Insights 页面演示数据](docs/insights.png)
+
+*演示数据（demo data）：同一份由 `tools/make-screenshot.py` 生成的 12 个月、
+13 个模型、4 种工具的合成数据。*
+
+## 数据来源
+
+`token-galaxy` 会自动读取以下本机记录位置：
+
+- **Claude Code**：`$CLAUDE_CONFIG_DIR`（默认 `~/.claude`）、`~/.claude` 以及
+  `$XDG_CONFIG_HOME/claude` 下的 `projects/**/*.jsonl`。
+- **Codex**：`$CODEX_HOME`（默认 `~/.codex`）下的 `sessions` 和
+  `archived_sessions`，包括 `.jsonl` 和 `.jsonl.zst`。
+- **DeepSeek Harness**：`~/.dsh` 下的 `sessions`，包括 `.jsonl` 和
+  `.jsonl.zstd`。
+
+两个可选参数用于读取导出文件：
+
+- `--cursor FILE...` 读取 Cursor 面板导出的用量 CSV。
+- `--deepseek-export PATH...` 读取 DeepSeek 平台的 `usage_data_*.zip` 或解压
+  文件夹，并按 `scripts/deepseek_platform.py` 的同一规则与本地 DeepSeek
+  Harness 记录及 Claude Code 里的 DeepSeek 行合并。
+
+其他参数：
+
+- `--out FILE`：输出路径（默认当前目录的 `token-galaxy.html`）。
+- `--timezone ZONE`：IANA 时区（默认系统时区）。
+- `--no-open`：只写文件，不打开浏览器。
+
+终端会列出每个找到的来源及其日期范围和总量，也会说明哪些自动来源未找到并被
+跳过。如果完全没有记录，命令以非 0 状态退出，列出搜索过的来源，不生成文件，
+也不覆盖已有文件。如果存在压缩日志但没装 `zstd`，命令会说明跳过了几个压缩
+文件、提示如何安装 `zstd`（例如 `brew install zstd`），其余记录照常生成；列出
+的总量不包含被跳过的压缩文件。
+
+HTML 以 `0600` 权限原子写入，写入失败时已有的旧页面保持完整。终端还会提示
+英文提醒 `The file contains your real usage and costs. Check before sharing.`。
+`scripts/` 里的五个脚本仍可用原有参数运行、输出不变，它们现在调用同一份
+`token_galaxy` 代码。
+
+## 隐私
+
+- 只保留用量数字、模型名和时间。对话内容、提示词、回答、项目路径、会话编号和
+  账号信息不会嵌入、写入或打印；内部用于去重的标识也不进入生成的页面。
+- 命令不发起网络请求。HTML 带有包含 `default-src 'none'` 和
+  `connect-src 'none'` 的 Content-Security-Policy，不含外部字体、脚本和图片。
+- 嵌入的 JSON 会做 HTML 安全转义（`<`、`>`、`&` 和 Unicode 行分隔符写成 JSON
+  转义），包含 `</script>` 或 HTML 的模型名只会显示为文字，不会执行。
+- 独立页面没有 Import JSON 和清除数据按钮，数据只存在于这次页面查看的内存中；
+  用真实记录生成时文件里仍有真实用量和费用，分享前请检查。
+- 仓库不包含任何真实用量数据，测试使用临时 `HOME` 和合成记录。
+
+## 已知限制
+
+- 仅在 macOS 上测试过；Linux 和 Windows 尚未测试（not tested yet）。
+- 只会自动扫描上面的默认本地位置和环境变量；其他工具需要先导出 JSON 或 CSV。
+- Codex 的 `.jsonl.zst` 和 DeepSeek Harness 的 `.jsonl.zstd` 需要本机安装
+  `zstd`；没有时这些压缩文件会被跳过并给出警告，也不计入总量。
+- Cursor CSV 沿用现有脚本的转换规则，包括先用系统时区解释只有日期的字段，
+  再转换到 `--timezone`。
+- Insights 的可选区块取决于有哪些输入：作息需要本地活跃小时记录，Open-weight
+  cost 需要 DeepSeek 平台导出，工具对比只覆盖本地调用汇总（不含 Cursor）。
+- 独立页面不会在多次运行间保存数据；需要时重新运行命令。若要从共享的
+  TypeScript 源码重新打包模板，需要 Node.js 和已锁定版本的开发依赖。
+
+## Orca 插件
+
+`orca-token-galaxy/` 是 Token Galaxy 的 Orca 侧栏插件，提供相同的 **Galaxy** 和
+**Insights** 页面，支持用户主动导入脱敏的用量 JSON，并把数据保存在插件自己的
+存储里；它没有 Worker、不联网、不扫描日志。详见
+[orca-token-galaxy/README.md](orca-token-galaxy/README.md)。
+
+独立页面和插件共用 `orca-token-galaxy/src/` 里的 Galaxy、Insights 和渲染代码；
+独立 HTML 模板是在开发时从这份源码打包出来的。
+
+## 开发
+
+在仓库根目录运行 Python 测试：
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+运行插件检查：
+
+```sh
+cd orca-token-galaxy
+orca plugin types .
+tsc -p .
+orca plugin test .
+orca plugin check .
+orca plugin validate .
+```
+
+开发工具（只用于开发）：
+
+- 用 `npm ci && npm run build:standalone` 重新打包独立 HTML 模板（需要
+  Node.js 和 `package-lock.json` 锁定版本的 esbuild；运行 `token-galaxy`
+  本身不需要 Node.js）。
+- 用 `python3 tools/make-screenshot.py` 从虚构的 12 个月演示数据重新生成
+  `docs/screenshot.png` 和 `docs/insights.png`（需要无窗口的 Chrome/Chromium
+  和 Python Pillow）。
+- `scripts/` 里的五个脚本现在都是 `token_galaxy` 包的薄封装。
+
+## 许可证
+
+MIT 许可证，Copyright (c) 2026 HumanMaxAI。详见 [LICENSE](LICENSE)。
+
+独立 HTML 只打包本仓库自己的 JavaScript 和 CSS，不包含任何第三方运行时
+代码。`esbuild` 只是构建时的开发工具，不会进入 HTML 或 Python 包。
