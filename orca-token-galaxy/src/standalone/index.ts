@@ -1,4 +1,5 @@
 import { mountTokenGalaxy } from '../panel/app'
+import { createAnchorSaveHandler } from '../export/save'
 import { parseStandalonePayload } from './payload'
 
 function start(): void {
@@ -11,7 +12,8 @@ function start(): void {
       pending: null,
       insights: payload.insights
     },
-    emptyText: 'No usage data was found in this page.'
+    emptyText: 'No usage data was found in this page.',
+    saveImage: createAnchorSaveHandler()
   })
 }
 

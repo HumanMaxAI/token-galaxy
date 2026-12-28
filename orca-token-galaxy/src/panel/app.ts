@@ -42,7 +42,14 @@ import {
   formatTokens,
   spansCalendarYears
 } from '../render/format'
+import type { ExportLimits } from '../export/limits'
+import type { SaveImageHandler } from '../export/save'
+import { PRODUCT_SUBTITLE, PRODUCT_TITLE } from '../brand'
 import type { PanelModel } from './controller'
+import { el } from './dom'
+import { createExportUi } from './export-ui'
+
+export { el }
 
 export interface AppContext {
   getModel(): PanelModel
@@ -63,25 +70,10 @@ export interface TokenGalaxyOptions {
   loadModel?: () => Promise<PanelModel>
   emptyText: string
   insightsFallback?: () => string | null
-}
-
-export function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  options: {
-    className?: string
-    text?: string
-    testId?: string
-    htmlFor?: string
-    id?: string
-  } = {}
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (options.className) node.className = options.className
-  if (options.text !== undefined) node.textContent = options.text
-  if (options.testId) node.dataset.testid = options.testId
-  if (options.htmlFor) node.setAttribute('for', options.htmlFor)
-  if (options.id) node.id = options.id
-  return node
+  /** Saves the encoded PNG; defaults to a temporary anchor download. */
+  saveImage?: SaveImageHandler
+  /** Overrides the default 16,384 px / 64 MP export limits (tests, embedding). */
+  exportLimits?: ExportLimits
 }
 
 type ChartStyle = 'galaxy' | 'classic'
@@ -144,15 +136,28 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   }
   const root = el('main', { id: 'g', className: 'tg' })
   const header = el('div', { className: 'bar' })
-  header.append(el('h1', { text: 'Token Galaxy' }))
+  const titleBlock = el('div', { className: 'tg-title' })
+  titleBlock.append(
+    el('h1', { text: PRODUCT_TITLE }),
+    el('p', { className: 'tg-subtitle', text: PRODUCT_SUBTITLE })
+  )
+  header.append(titleBlock)
   const pageSeg = makeSegment('page', ['Galaxy', 'Insights'])
   pageSeg.root.setAttribute('role', 'group')
   pageSeg.root.setAttribute('aria-label', 'Pages')
   pageSeg.buttons[0].dataset.testid = 'page-galaxy'
   pageSeg.buttons[1].dataset.testid = 'page-insights'
+  const saveButton = el('button', {
+    id: 'tg-save-image',
+    className: 'tg-save-image',
+    text: 'Save image',
+    testId: 'save-image'
+  })
+  saveButton.type = 'button'
+  saveButton.hidden = true
   const importUi = options.createImportUi ? options.createImportUi(context) : null
-  if (importUi) header.append(pageSeg.root, importUi.headerButton)
-  else header.append(pageSeg.root)
+  if (importUi) header.append(pageSeg.root, saveButton, importUi.headerButton)
+  else header.append(pageSeg.root, saveButton)
   root.append(header)
 
   // Notice
@@ -215,7 +220,6 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   root.append(insightsRoot)
   const insightTip = el('div', { id: 'tg-insight-tip', className: 'tg-insight-tip' })
   insightTip.setAttribute('role', 'status')
-  document.body.replaceChildren(root, insightTip)
 
   const view: ViewState = {
     page: 'galaxy',
@@ -226,6 +230,33 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     iso: null,
     showAll: false
   }
+  const exportUi = createExportUi({
+    getModel: () => model,
+    getView: () => ({
+      page: view.page,
+      val: view.val,
+      grp: view.grp,
+      per: view.per,
+      sty: view.sty,
+      iso: view.iso,
+      showAll: view.showAll
+    }),
+    getFontFamily: () => {
+      const family = getComputedStyle(root).fontFamily
+      return family && family.trim() ? family : 'system-ui'
+    },
+    insightsFallback: options.insightsFallback,
+    saveImage: options.saveImage,
+    limits: options.exportLimits,
+    onClose: () => {
+      if (!saveButton.hidden) saveButton.focus()
+    }
+  })
+  document.body.replaceChildren(root, insightTip, exportUi.element)
+  saveButton.addEventListener('click', () => {
+    if (model.dataset.sources.length === 0) return
+    exportUi.open(view.page)
+  })
   let layout: ChartLayout | null = null
   let cursor: KeyboardCursor | null = null
   let resizeRaf = 0
@@ -1133,6 +1164,9 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     const hasData = model.dataset.sources.length > 0
     const showChart = hasData && view.page === 'galaxy'
     const showInsights = hasData && view.page === 'insights'
+    saveButton.hidden = !hasData
+    saveButton.disabled = !hasData
+    exportUi.sync(hasData, view.page)
     emptyState.hidden = hasData
     chart.hidden = !showChart
     insightsRoot.hidden = !showInsights

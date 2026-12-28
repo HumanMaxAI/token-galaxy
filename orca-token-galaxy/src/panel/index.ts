@@ -7,6 +7,7 @@ import {
 import { DEFAULT_BUNDLE } from './default-data'
 import { mountTokenGalaxy } from './app'
 import { createPluginImportUi } from './plugin-ui'
+import { createOrcaSaveHandler } from '../export/save'
 
 const storage: PanelStorage = {
   get: (key) => orca.storage.get(key),
@@ -34,6 +35,7 @@ function mountPanel(): void {
     initialModel: initialModel(),
     createImportUi: createPluginImportUi,
     ensureStyles,
+    saveImage: createOrcaSaveHandler(() => orca.files),
     emptyText:
       'Import a sanitized Codex or Claude Code usage summary JSON to see your Token Galaxy.',
     insightsFallback: () =>

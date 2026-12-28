@@ -16,7 +16,10 @@
     <!--
       Test-only harness. It is never loaded by the plugin manifest. Before the
       panel module runs, this page defines a fake window.orca with the storage
-      interface the panel uses, backed by localStorage so reloads keep data.
+      and files.saveAs interfaces the panel uses. Storage is backed by
+      localStorage so reloads keep data; files.saveAs records each call and
+      performs a local browser download so the Save image flow can be checked
+      manually without loading the plugin into Orca.
     -->
     <script>
       ;(() => {
@@ -45,8 +48,32 @@
             return { dispose() {} }
           }
         }
-        window.orca = { storage }
-        window.__tgBrowserTest = { storage, prefix }
+        const saveCalls = []
+        const files = {
+          async saveAs(options) {
+            const data = options.data instanceof ArrayBuffer ? options.data.slice(0) : options.data
+            saveCalls.push({
+              suggestedName: options.suggestedName,
+              mimeType: options.mimeType,
+              byteLength: data && typeof data.byteLength === 'number' ? data.byteLength : 0,
+              data
+            })
+            const blob = new Blob([data], { type: options.mimeType || 'application/octet-stream' })
+            const url = URL.createObjectURL(blob)
+            const link = document.createElement('a')
+            link.href = url
+            link.download = options.suggestedName || 'export.png'
+            link.rel = 'noopener'
+            link.style.display = 'none'
+            document.body.append(link)
+            link.click()
+            link.remove()
+            setTimeout(() => URL.revokeObjectURL(url), 2000)
+            return { status: 'saved' }
+          }
+        }
+        window.orca = { storage, files }
+        window.__tgBrowserTest = { storage, files, saveCalls, prefix }
       })()
     </script>
     <script type="module" src="../../src/panel/index.js"></script>

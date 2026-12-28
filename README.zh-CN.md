@@ -28,6 +28,30 @@ lab、Model turnover、Open-weight share、Staying power、Open-weight cost（�
 DeepSeek 平台导出时出现）、Weekly rhythm 和 How each tool works。把鼠标悬停或
 键盘聚焦在任意条形、行或热力图格子上，可以看到精确数字。
 
+## 保存图片
+
+有数据后，独立页面和 Orca 插件都会在标题栏显示 **Save image** 按钮。它打开
+带预览的对话框，完全离线导出当前视图，不额外读取文件，也不发起网络请求。
+页面和导出的图片都保留主标题 **Token Galaxy**，副标题统一为 **My State of
+AI**（无句号）：
+
+- **Galaxy** 保留当前筛选和图表样式（Tokens / Balanced / Share、By model /
+  By agent、Week / Month、Galaxy / Classic、图例隔离）。可选 **Wide**
+  （1920 × 1080 px）或 **Square**（1080 × 1080 px）。关闭 **Show total
+  tokens** 后，预览和保存的 PNG 都不显示任何总量（统计标题改为模型或工具
+  数量）。横版和方版都会在统计标题和日期上方显示 **Token Galaxy** 主标题和
+  **My State of AI** 副标题，显示或隐藏总量都不裁切。
+- **Insights** 默认导出 **Full page**：一张宽度 1200 CSS px @ 2×（2400 px）、
+  高度自适应的长图，从 `Token Galaxy` / `My State of AI` 主副标题到最后一节
+  `How each tool works`，包含折到屏外的全部区块、图例和说明，去掉页面控件、
+  悬停提示和滚动条。预览支持缩放（20%–200%、Fit width、100%）和滚动；无论
+  视口宽度或预览滚动位置，导出的都是同一张完整长图。
+- **Cancel**（或 Esc、点击遮罩）关闭对话框且不写文件，也不会改变当前页面。
+  超过上限（单边 16,384 px 或 64 MP）、PNG 生成失败或保存失败时会明确提示并
+  提供 **Retry**，绝不裁剪或静默保存。
+- 独立页面的 **Save PNG** 通过临时 blob 链接本地下载；Orca 插件使用 Orca 的
+  保存对话框（`files.saveAs`），只需点击，不会给插件清单增加任何权限。
+
 ![Token Galaxy Insights 页面演示数据](docs/insights.png)
 
 *演示数据（demo data）：同一份由 `tools/make-screenshot.py` 生成的 12 个月、

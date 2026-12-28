@@ -34,9 +34,34 @@ any other input fields are ignored and never persisted.
 The panel follows the layout in `docs/design-prototype.html`:
 
 - Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
-  Galaxy), and **Import JSON**. The chart's segmented controls only appear on
-  the Galaxy page. With no data both pages show only the same import entry and
-  one sentence; no demo data.
+  Galaxy), **Save image** (visible once data is loaded), and **Import JSON**.
+  The product title **Token Galaxy** is followed directly by the subtitle
+  **My State of AI** (exact, no trailing period) at every panel width. The
+  chart's segmented controls only appear on the Galaxy page. With no data both
+  pages show only the same import entry and one sentence; no demo data.
+- **Save image** opens a modal preview and export dialog that never changes the
+  live page or its view state. It exports offline from the current data:
+  - Galaxy keeps the active mode, grouping, period, style and legend isolation.
+    **Wide** outputs 1920 × 1080 px and **Square** outputs 1080 × 1080 px;
+    **Show total tokens** off removes every token total from the preview and
+    the PNG (the statistic title becomes the model/agent count). Every Galaxy
+    PNG carries the **Token Galaxy** title and **My State of AI** subtitle
+    above the statistic and date range, in both sizes and both total states.
+  - Insights exports **Full page** by default as one adaptive-height PNG at
+    1200 CSS px @ 2× (2400 px wide), from the **Token Galaxy** / **My State of
+    AI** heading through **How each tool works**, including every section,
+    legend and caption below the fold. Controls, tooltips and scrollbars are
+    omitted. The preview zooms
+    (20%–200%, Fit width, 100%) and scrolls; viewport width and preview scroll
+    position do not change the exported image.
+  - **Cancel**, Escape and clicking the backdrop close without saving. Images
+    over 16,384 px on an edge or 64 MP, PNG failures and save failures show an
+    explicit error and a **Retry** button; nothing is cropped or silently saved.
+  - **Save PNG** calls Orca's `orca.files.saveAs` with the PNG bytes, so Orca
+    shows its save dialog and the plugin never learns the path. This host
+    method needs a click and adds no capability to the manifest (still only
+    `storage:own`); cancelled save dialogs write nothing and keep the dialog
+    open with a notice.
 - **Insights** page follows `docs/insights-prototype.html` and has nine blocks:
   four totals (tokens recorded, models used, cache share, and open-weight cost
   from DeepSeek), **Top models**, **Share by lab**, **Model turnover**,
@@ -141,6 +166,12 @@ The panel follows the layout in `docs/design-prototype.html`:
   `app.ts` code for the offline single-page HTML; the build-time esbuild tool
   (`tools/build-standalone.mjs`) bundles that source into
   `token_galaxy/standalone_template.html`.
+- `src/export/`: offline PNG encoders and save adapters. `galaxy-image.ts`
+  draws Wide/Square Galaxy exports with the shared geometry and renderers;
+  `insights-image.ts` lays out and draws the nine Insights blocks at 1200 CSS
+  px @ 2×; `limits.ts` enforces the explicit 16,384 px / 64 MP export limits;
+  `save.ts` wraps the standalone blob download and Orca's `files.saveAs`.
+  `src/panel/export-ui.ts` owns the Save image dialog and preview state.
 
 ## Browser test page and visual comparison
 
