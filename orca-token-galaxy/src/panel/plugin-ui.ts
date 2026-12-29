@@ -6,17 +6,25 @@ import {
 import {
   clearPanelData,
   importPanelText,
+  manualDatasetOf,
+  modelAfterUnconfirmedClear,
+  shouldShowClearData,
   type PanelStorage
 } from './controller'
 import { el, type AppContext, type ImportUi } from './app'
+import type { PanelSession } from './session'
 
-export function createPluginImportUi(context: AppContext): ImportUi {
+export function createPluginImportUi(
+  context: AppContext,
+  session?: PanelSession
+): ImportUi {
   const storage: PanelStorage = {
     get: (key) => orca.storage.get(key),
     set: async (key, value) => {
       await orca.storage.set(key, value as Parameters<typeof orca.storage.set>[1])
     },
-    delete: (key) => orca.storage.delete(key)
+    delete: (key) => orca.storage.delete(key),
+    keys: () => orca.storage.keys()
   }
 
   let importOpen = false
@@ -129,12 +137,17 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     dataActions.hidden = !hasData
     if (!hasData) return
     if (!confirmClear) {
-      const zones = datasetTimezones(model.dataset)
+      const manual = manualDatasetOf(model)
+      const zones = datasetTimezones(manual)
+      const manualCount = manual.sources.length
       const hint = el('p', {
         className: 'tg-hint',
-        text: `Imported: ${model.dataset.sources.length} source${
-          model.dataset.sources.length === 1 ? '' : 's'
-        }${zones.length > 0 ? ` · timezone ${zones.join(', ')}` : ''}`
+        text:
+          manualCount > 0
+            ? `Imported: ${manualCount} source${
+                manualCount === 1 ? '' : 's'
+              }${zones.length > 0 ? ` · timezone ${zones.join(', ')}` : ''}`
+            : 'Local usage data is saved from automatic reads.'
       })
       const clearButton = el('button', {
         className: 'tg-danger',
@@ -151,7 +164,7 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     }
     const warning = el('p', {
       className: 'tg-confirm-text',
-      text: "Clear all Token Galaxy data from this plugin? This only removes this plugin's stored drawing data; agent logs and other files are not touched."
+      text: 'Delete the totals saved by Token Galaxy, including imported data? Your original records are not touched. Opening this panel again will read them again. Days whose records are already gone cannot be recovered.'
     })
     const row = el('div', { className: 'tg-confirm-row' })
     const cancel = el('button', { text: 'Cancel', testId: 'clear-cancel' })
@@ -168,12 +181,30 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     confirm.type = 'button'
     confirm.addEventListener('click', () => {
       confirm.disabled = true
-      void clearPanelData(context.getModel(), storage).then((result) => {
+      void (async () => {
+        let workerCleared = false
+        try {
+          const cleared = (await orca.plugin.request('usage.clear', {})) as { ok?: boolean }
+          workerCleared = cleared != null && cleared.ok === true
+        } catch {
+          workerCleared = false
+        }
+        if (!workerCleared) {
+          const reread = await modelAfterUnconfirmedClear(storage)
+          session?.syncLocalAfterRead?.(reread)
+          context.setModel(reread)
+          confirmClear = false
+          context.renderPanel()
+          return
+        }
+        const result = await clearPanelData(context.getModel(), storage)
+        if (result.ok) session?.resetLocalAfterClear?.()
+        else session?.syncLocalAfterRead?.(result.model)
         context.setModel(result.model)
         confirmClear = false
         if (result.ok) importOpen = false
         context.renderPanel()
-      })
+      })()
     })
     row.append(cancel, confirm)
     dataActions.append(warning, row)
@@ -194,7 +225,7 @@ export function createPluginImportUi(context: AppContext): ImportUi {
         ? `"${pending.fileName}" has no agent field. Choose the agent explicitly before importing.`
         : 'This JSON has no agent field. Choose the agent explicitly before importing.'
     }
-    renderDataActions(model.dataset.sources.length > 0)
+    renderDataActions(shouldShowClearData(model))
   }
 
   importButton.addEventListener('click', () => {

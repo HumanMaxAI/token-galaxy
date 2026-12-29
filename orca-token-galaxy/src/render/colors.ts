@@ -102,7 +102,9 @@ function deepSeekModelColor(name: string): Rgb {
 
 export function seriesColor(groupBy: 'model' | 'agent', key: string): Rgb {
   const colorKey = groupBy === 'agent' ? agentColorKey(key) : key
-  const designed = DESIGN_COLORS[colorKey]
+  const designed = Object.hasOwn(DESIGN_COLORS, colorKey)
+    ? DESIGN_COLORS[colorKey]
+    : undefined
   if (designed) return designed
   if (groupBy === 'model' && colorKey.toLowerCase().startsWith('deepseek')) {
     return deepSeekModelColor(colorKey)

@@ -1,21 +1,87 @@
 # Token Galaxy
 
-Token Galaxy as an Orca sidebar panel: import user-selected, sanitized
-Codex / Claude Code usage summary JSON, view it as a Canvas 2D streamgraph
-(Galaxy or Classic) on the shared pure geometry, and switch to an **Insights**
-page with ten responsive summary blocks. No worker, no network, no log
-scanning, no estimated cost model, no animation, no WebGL.
+Token Galaxy as an Orca sidebar panel: read daily token usage from the default
+Claude Code, Codex and DeepSeek Harness record folders on the computer running
+Orca (or import user-selected, sanitized usage summary JSON), view it as a
+Canvas 2D streamgraph (Galaxy or Classic) on the shared pure geometry, and
+switch to an **Insights** page with ten responsive summary blocks. The read
+runs in a trusted-worker background program that is written to be read-only
+and makes no network requests. No estimated cost model, no animation, no
+WebGL.
+
+## What you are approving
+
+Token Galaxy runs a background program with the same access as your user
+account. Orca does not sandbox it. Technically, a program with this access can
+read and change your files, use your saved logins, use the network and run
+other programs. Token Galaxy is written not to do those things, and our tests
+check for it, but Orca does not enforce it. The source code is public. Install
+it only if you trust this repository.
+
+**What it reads:** session record files in the default Claude Code
+(`~/.claude/projects`, `~/.config/claude/projects`), Codex
+(`~/.codex/sessions`, `~/.codex/archived_sessions`) and DeepSeek Harness
+(`~/.dsh/sessions`) folders, on the computer running Orca. These files also
+contain your conversations. The program has to open them to find the usage
+entries, and keeps the date, model name, token counts, call counts and which hours of each day had activity. It reads when
+you open the panel or click Refresh. Records in custom folders are not found.
+Cursor records are not read automatically; Cursor usage is still imported
+manually as JSON converted from its CSV export.
+
+**What it does not read or keep:** it does not open credential, settings or
+prompt-history files. It does not save conversations, titles, file paths,
+project names or session IDs.
+
+**What it saves:** daily token totals by tool and model (input, cache, output
+and the total), call counts, which hours of each day had activity, your time
+zone, the last update time and counts of skipped entries. Those counts also
+include how many files were found, read and cached, and how many duplicate
+records were seen. Model names are saved as recorded, so a private deployment
+name may appear in the panel and in images you export.
+
+**Where:** in this plugin's storage in Orca's data folder on that computer
+(`plugins-data/<plugin-key>/storage.json`), not encrypted. Orca also keeps its
+own log of when plugins save data; it does not include the saved values.
+
+**Network:** Token Galaxy makes no network requests and sends your usage
+nowhere.
+
+**Whose usage:** totals cover every record found for your user account on that
+computer, including use outside Orca. They are not a bill.
+
+**Updates:** Orca asks again only when an update needs new access. Other code
+changes install under your existing approval.
+
+**Stop or delete:** find the plugin key with `orca plugin list`.
+`orca plugin disable <plugin-key>` stops it and keeps saved totals.
+`orca plugin uninstall <plugin-key>` removes it and its saved data. **Clear
+data** deletes saved totals, but opening the panel reads your records again.
+None of these delete the original records.
+
+### Messages
+
+First open:
+
+> Checking this computer for Claude Code, Codex and DeepSeek Harness usage records. Read only; checks only when the panel opens or you refresh.
+
+Clear data confirmation:
+
+> Delete the totals saved by Token Galaxy, including imported data? Your
+> original records are not touched. Opening this panel again will read them
+> again. Days whose records are already gone cannot be recovered.
 
 ## Install
 
-Requires Orca 1.4.291 or newer. The plugin requests only the `storage:own`
-permission and runs as `sandboxed-ui` with no worker and no `main` entry.
+Requires Orca 1.4.325 or newer. The plugin requests only the `storage:own`
+permission and runs as `trusted-worker` with a background `main` entry. For
+production use, install a reviewed tag instead of tracking the default branch.
 
 From the public repository:
 
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
+git checkout v0.6.0
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
@@ -24,9 +90,11 @@ Orca lists the requested permissions and prints a complete command ending in
 the `orca-token-galaxy` subfolder, not the repository root (the repository root
 has no plugin manifest).
 
-After installing, open **Token Galaxy** in Orca's right sidebar. Click
-**Import JSON** and choose a usage summary JSON file. From the repository root,
-generate a Claude Code summary with:
+After installing, open **Token Galaxy** in Orca's right sidebar. It asks its
+trusted-worker to read the default local record folders when the panel opens
+or when you refresh; it does not run a periodic background scan. You can also
+click **Import JSON** and choose a usage summary JSON file. From the repository
+root, generate a Claude Code summary with:
 
 ```sh
 python3 scripts/claude_usage.py --out claude_usage.json
@@ -82,13 +150,35 @@ The panel follows the layout in `docs/design-prototype.html`:
 
 - Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
   Galaxy), **Save image** (visible once data is loaded), and **Import JSON**.
-  The product title **Token Galaxy** is followed by the version (`v0.5.0`) in
+  The product title **Token Galaxy** is followed by the version (`v0.6.0`) in
   small gray text beside the title and then the subtitle **My State of AI**
   (exact, no trailing period) at every panel width. The version stays visible
   on both **Galaxy** and **Insights** and on the standalone page, with or
   without data; exported PNGs keep only the title and subtitle. The chart's
   segmented controls only appear on the Galaxy page. With no data both pages
-  show only the same import entry and one sentence; no demo data.
+  show the Local usage card, then the same import entry and one sentence; no
+  demo data.
+- **Local usage** card (plugin only, above both pages): reads the default
+  Claude Code, Codex and DeepSeek Harness folders when the panel opens or when
+  **Refresh** is clicked, with no periodic background scan and a 120000 ms
+  request timeout. Repeated clicks while a read is running do not start a
+  second read. In the normal state it is one line with a green dot, the last
+  update time and a small **Refresh** button; clicking the line expands the
+  sources, Auto/Manual tags, description and merge rule. First read, no
+  records and partial failure show the full card; partial failure names the
+  failed source and keeps its previously saved rows while the other sources
+  update. When automatic and manual data cover the same source and day, the
+  larger whole-day total is kept and totals are never added together. Cursor
+  remains manual-import only. The Local usage card is not included in Saved
+  PNG images, and existing charts stay visible when a read fails.
+  If a time or size limit interrupts one source, sources that finished are
+  still saved and shown, the unfinished source is marked unreadable, and
+  already parsed files stay in worker memory only (never written to disk) so
+  the next **Refresh** continues incrementally. Automatic rows also store
+  input, cache and output token totals, call counts and active-hour masks, so
+  cache share, Weekly rhythm and How each tool works render from automatic
+  data alone; spend stays manual-only and overlapping manual days are never
+  double-counted.
 - **Save image** opens a modal preview and export dialog that never changes the
   live page or its view state. It exports offline from the current data:
   - Galaxy keeps the active mode, grouping, period, style and legend isolation.
@@ -182,15 +272,17 @@ The panel follows the layout in `docs/design-prototype.html`:
 - **Import JSON** opens the existing import flow: file picker, paste-JSON
   fallback, size/limits hint, and the explicit agent chooser when a file omits
   `agent`. **Clear data** lives in the same panel and requires an inline
-  confirmation before deleting this plugin's stored drawing data.
+  confirmation before stopping an in-flight read and deleting this plugin's
+  manual and automatic stored totals (original record files are untouched;
+  opening the panel again reads them again).
 - `src/panel/default-data.ts` is intentionally empty in this repository
   (`{ id: string; files: string[]; insights?: string }`). An installed copy may
   replace `DEFAULT_BUNDLE` with an `id`, JSON `files`, and an optional
   `insights` JSON string; on startup a new id imports each file through the
   existing import rules without a dialog, skips invalid/conflicting files with
   one notice, and saves the dataset, insights string and applied id together
-  (rolling both back on a failed write). Clear data removes the dataset and
-  insights but keeps the applied id, so reopening both pages stays empty. An
+  (rolling both back on a failed write). Clear data removes the manual
+  dataset, insights and automatic totals but keeps the applied id. An
   upgraded package that keeps the same id and only adds or changes `insights`
   applies just the new insights string without re-importing files, and does
   nothing after Clear data because there is no dataset to show.
@@ -213,6 +305,26 @@ The panel follows the layout in `docs/design-prototype.html`:
 
 - `src/data/import.ts`: validation, normalization, fingerprinting,
   deduplication, replacement and conflicts.
+- `src/data/auto-usage.ts`: fixed automatic storage keys and shards, daily
+  total validation, model-name normalization and the manual/automatic
+  same-source/same-day larger-total merge rule.
+- `src/worker.ts` and `src/worker/`: the trusted-worker entry (registers the
+  `usage.refresh` and `usage.clear` panel request handlers and never reads on
+  activation), fixed-directory
+  discovery, `O_NOFOLLOW` read-only file wrapper, streaming byte-line reader
+  with hard limits and Node built-in zstd, per-line validation, incremental
+  in-memory cache, source aggregation, and atomic generation-indexed storage.
+- `token_galaxy/opencode.py` / `scripts/opencode_usage.py`: reading an
+  OpenCode database temporarily copies `opencode.db` and any non-symlink
+  `-wal`/`-shm` siblings into a marked private `0700` temporary directory,
+  then deletes that copy when the read finishes or on SIGINT, SIGTERM or
+  SIGHUP. If the process is killed by SIGKILL (which cannot run cleanup), the
+  next run removes the marked stale copy after checking it belongs to the
+  current user and has the marker; copies still used by another live process
+  and unmarked directories are left untouched. Cleanup after an interruption
+  is best effort: if a run was stopped partway, check your temporary folder
+  for a leftover `opencode-db-*` folder. The original OpenCode folder is not
+  modified.
 - `src/data/aggregate.ts`: Monday-start weeks and calendar months, grouped by
   model or agent; empty periods stay empty (`recorded: false`, share `null`).
 - `src/data/geometry.ts`: pure Tokens / Balanced / Share band geometry using monotone
@@ -231,6 +343,12 @@ The panel follows the layout in `docs/design-prototype.html`:
   `galaxy.ts` (Canvas 2D particle renderer), `classic.ts`, `empty.ts`,
   `labels.ts`, `tooltip.ts`, `colors.ts`, `format.ts`, `order.ts`.
 - `src/panel/controller.ts`: DOM-free panel state and atomic storage writes.
+- `src/panel/local-usage.ts` and `src/panel/local-usage-ui.ts`: Local usage
+  refresh service, worker-response and stored-data validation, automatic/manual
+  same-day merge, fixed card view states and DOM rendering.
+- `src/panel/local-insights.ts`: automatic summary fields mapped to the
+  Python-compatible active-hours grid and per-tool table, merged with manual
+  Insights sections without double counting (spend remains manual-only).
 - `src/panel/app.ts` + `styles.css`: shared Galaxy/Insights DOM, responsive
   redraw and event wiring; `src/panel/index.ts` is the Orca plugin entry, and
   `src/panel/plugin-ui.ts` holds the plugin-only Import JSON / Clear data UI.
@@ -321,7 +439,10 @@ orca plugin validate .
 `tsconfig.json` mirrors `.orca/types/tsconfig.json` without TypeScript 5-only
 options so the system `tsc` (4.9) also passes. `fixtures/` contains synthetic
 data only; tests use temporary `HOME` folders and synthetic input, and never
-read real usage exports.
+read real usage exports. Worker tests inject a temporary HOME (never the real
+one), check the zero-dependency AST whitelist, and run the compiled worker
+under Node's permission model. Automatic reads are supported on macOS/Linux;
+Windows returns a fixed unsupported status instead of following links.
 
 The Python package tests run from the repository root:
 

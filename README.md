@@ -59,7 +59,7 @@ header once data is loaded, under the product title **Token Galaxy** and its
 subtitle **My State of AI**. It opens a preview dialog that exports the current
 view offline, without reading any extra files or making network requests:
 
-The header shows the product version (`v0.5.0`) in small gray text beside
+The header shows the product version (`v0.6.0`) in small gray text beside
 **Token Galaxy** on both **Galaxy** and **Insights**, in the standalone page
 and the Orca plugin. Exported images contain only the title and subtitle; they
 never include the version.
@@ -190,19 +190,91 @@ arguments and output; they call the same `token_galaxy` modules.
 ## Orca plugin
 
 The `orca-token-galaxy/` folder contains the Token Galaxy Orca sidebar plugin.
-It offers the same **Galaxy** and **Insights** views, imports user-selected
-sanitized usage JSON, and stores its own data in plugin storage; it has no
-worker, no network access and no log scanning. See
+It offers the same **Galaxy** and **Insights** views and can read daily token
+usage from the default Claude Code, Codex and DeepSeek Harness record folders
+on the computer running Orca, as well as import user-selected sanitized usage
+JSON. It runs a trusted-worker background program for that read, stores only
+daily totals in plugin storage, and makes no network requests. See
 [orca-token-galaxy/README.md](orca-token-galaxy/README.md).
+
+### What you are approving
+
+Token Galaxy runs a background program with the same access as your user
+account. Orca does not sandbox it. Technically, a program with this access can
+read and change your files, use your saved logins, use the network and run
+other programs. Token Galaxy is written not to do those things, and our tests
+check for it, but Orca does not enforce it. The source code is public. Install
+it only if you trust this repository.
+
+**What it reads:** session record files in the default Claude Code
+(`~/.claude/projects`, `~/.config/claude/projects`), Codex
+(`~/.codex/sessions`, `~/.codex/archived_sessions`) and DeepSeek Harness
+(`~/.dsh/sessions`) folders, on the computer running Orca. These files also
+contain your conversations. The program has to open them to find the usage
+entries, and keeps the date, model name, token counts, call counts and which hours of each day had activity. It reads when
+you open the panel or click Refresh. Records in custom folders are not found.
+Cursor records are not read automatically; Cursor usage is still imported
+manually as JSON converted from its CSV export.
+
+**What it does not read or keep:** it does not open credential, settings or
+prompt-history files. It does not save conversations, titles, file paths,
+project names or session IDs.
+
+**What it saves:** daily token totals by tool and model (input, cache, output
+and the total), call counts, which hours of each day had activity, your time
+zone, the last update time and counts of skipped entries. Those counts also
+include how many files were found, read and cached, and how many duplicate
+records were seen. Model names are saved as recorded, so a private deployment
+name may appear in the panel and in images you export.
+
+The first time the panel opens it shows: "Checking this computer for Claude Code, Codex and DeepSeek Harness usage records. Read only; checks only when the panel opens or you refresh."
+
+**Where:** in this plugin's storage in Orca's data folder on that computer
+(`plugins-data/<plugin-key>/storage.json`), not encrypted. Orca also keeps its
+own log of when plugins save data; it does not include the saved values.
+
+**Network:** Token Galaxy makes no network requests and sends your usage
+nowhere.
+
+**Whose usage:** totals cover every record found for your user account on that
+computer, including use outside Orca. They are not a bill.
+
+**Updates:** Orca asks again only when an update needs new access. Other code
+changes install under your existing approval.
+
+**Stop or delete:** find the plugin key with `orca plugin list`.
+`orca plugin disable <plugin-key>` stops it and keeps saved totals.
+`orca plugin uninstall <plugin-key>` removes it and its saved data. **Clear
+data** deletes saved totals, but opening the panel reads your records again.
+None of these delete the original records.
+
+The panel shows a **Local usage** card above both pages. Normally it is one
+line with a green dot, the last update time and a small **Refresh** button;
+clicking the line expands the sources and merge rule. First read, no records
+and partial source failures show the full card. Same-source, same-day
+automatic and manual data keeps the larger whole-day total and never adds the
+two together. Cursor usage remains manual-import only, and the Local usage
+card is not included in exported images.
+
+If a refresh limit interrupts one source, sources that finished are still
+saved and shown, the unfinished source is marked as not read, and files
+already read stay in the worker's memory cache so the next **Refresh**
+continues incrementally instead of starting over. Automatic reads also store
+input, cache and output token totals, call counts and active-hour summaries,
+so the cache share, Weekly rhythm and How each tool works blocks work with
+automatic data alone. Cost (`spend`) still comes only from manual data, and
+overlapping automatic/manual source days are never added twice.
 
 ### Install the panel
 
-Requires Orca 1.4.291 or newer. The plugin requests only the `storage:own`
-permission and runs as `sandboxed-ui` with no worker and no `main` entry.
+Requires Orca 1.4.325 or newer. The plugin requests only the `storage:own`
+permission and runs as `trusted-worker` with a background `main` entry. For
+production use, install a reviewed tag instead of tracking the default branch.
 
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
+git checkout v0.6.0
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
@@ -212,8 +284,10 @@ the `orca-token-galaxy` subfolder, not the repository root (the repository root
 has no plugin manifest).
 
 After installing, open **Token Galaxy** in Orca's right sidebar. Click
-**Import JSON** and choose a usage summary JSON file. From the repository root,
-generate a Claude Code summary with:
+**Import JSON** and choose a usage summary JSON file. Opening the panel also
+asks the trusted-worker to read the default local record folders; click
+**Refresh** to read again. From the repository root, generate a Claude Code
+summary with:
 
 ```sh
 python3 scripts/claude_usage.py --out claude_usage.json

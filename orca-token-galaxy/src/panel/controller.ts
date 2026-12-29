@@ -14,6 +14,15 @@ import {
   type GalaxyDataset,
   type ImportErrorCode
 } from '../data/import'
+import { type AutoStoredState } from '../data/auto-usage'
+import {
+  localUsageAfterClear,
+  mergeManualAndAuto,
+  readLocalAutoState,
+  snapshotAfterStorageRead,
+  type LocalUsageSnapshot
+} from './local-usage'
+import { buildDisplayInsights } from './local-insights'
 
 export const DATASET_STORAGE_KEY = 'token-galaxy.dataset.v1'
 export const DEFAULT_BUNDLE_STORAGE_KEY = 'token-galaxy.default-bundle.v1'
@@ -36,6 +45,7 @@ export interface PanelStorage {
   get(key: string): Promise<unknown>
   set(key: string, value: unknown): Promise<void>
   delete(key: string): Promise<void>
+  keys?: () => Promise<string[]>
 }
 
 export type NoticeKind = 'info' | 'success' | 'error'
@@ -52,9 +62,17 @@ export interface PendingImport {
 
 export interface PanelModel {
   dataset: GalaxyDataset
+  /** The persisted manual-import dataset; dataset is the merged display view. */
+  manualDataset?: GalaxyDataset
+  /** Validated automatic rows kept in memory for display merging. */
+  autoState?: AutoStoredState | null
+  /** Local usage card state (plugin only; standalone leaves this absent). */
+  localUsage?: LocalUsageSnapshot | null
   notice: Notice | null
   pending: PendingImport | null
   insights: string | null
+  /** Optional insights string shown in the panel (manual + automatic). */
+  displayInsights?: string | null
 }
 
 export interface PanelActionResult {
@@ -65,7 +83,34 @@ export interface PanelActionResult {
 }
 
 export function initialModel(): PanelModel {
-  return { dataset: emptyDataset(), notice: null, pending: null, insights: null }
+  return {
+    dataset: emptyDataset(),
+    manualDataset: emptyDataset(),
+    autoState: null,
+    localUsage: null,
+    notice: null,
+    pending: null,
+    insights: null,
+    displayInsights: null
+  }
+}
+
+export function manualDatasetOf(model: PanelModel): GalaxyDataset {
+  return model.manualDataset ?? model.dataset
+}
+
+function withManualDataset(model: PanelModel, manual: GalaxyDataset): PanelModel {
+  const merged = mergeManualAndAuto(model.autoState ?? null, manual).dataset
+  return {
+    ...model,
+    dataset: merged,
+    manualDataset: manual,
+    displayInsights: buildDisplayInsights(
+      model.insights,
+      model.autoState?.rows ?? null,
+      manual.sources
+    )
+  }
 }
 
 function errorSummary(error: unknown): string {
@@ -104,8 +149,12 @@ export async function loadPanelModel(storage: PanelStorage): Promise<PanelModel>
   } catch (error) {
     return {
       dataset: emptyDataset(),
+      manualDataset: emptyDataset(),
+      autoState: null,
+      localUsage: null,
       pending: null,
       insights: null,
+      displayInsights: null,
       notice: {
         kind: 'error',
         text: `Could not read saved data (${errorSummary(error)}). Starting with no data.`
@@ -118,15 +167,28 @@ export async function loadPanelModel(storage: PanelStorage): Promise<PanelModel>
   if (!dataset) {
     return {
       dataset: emptyDataset(),
+      manualDataset: emptyDataset(),
+      autoState: null,
+      localUsage: null,
       pending: null,
       insights: null,
+      displayInsights: null,
       notice: {
         kind: 'error',
         text: 'Saved data was invalid or from an unknown version and was ignored. Existing plugin data was not deleted.'
       }
     }
   }
-  return { dataset, notice: null, pending: null, insights }
+  return {
+    dataset,
+    manualDataset: dataset,
+    autoState: null,
+    localUsage: null,
+    notice: null,
+    pending: null,
+    insights,
+    displayInsights: insights
+  }
 }
 
 async function restoreDatasetSnapshot(
@@ -286,12 +348,21 @@ export async function applyDefaultBundle(
       applied: true,
       importedCount: 0,
       skipped: [],
-      model: { ...model, insights: nextInsights }
+      model: {
+        ...model,
+        insights: nextInsights,
+        displayInsights: buildDisplayInsights(
+          nextInsights,
+          model.autoState?.rows ?? null,
+          manualDatasetOf(model).sources
+        )
+      }
     }
   }
 
   const files = Array.isArray(bundle.files) ? bundle.files : []
-  let working = model.dataset
+  const previousManual = manualDatasetOf(model)
+  let working = previousManual
   let importedCount = 0
   const skipped: string[] = []
   for (let index = 0; index < files.length; index++) {
@@ -310,7 +381,7 @@ export async function applyDefaultBundle(
     if (result.status !== 'duplicate') working = result.dataset
   }
 
-  const writeError = await writeDatasetAtomically(storage, working, model.dataset)
+  const writeError = await writeDatasetAtomically(storage, working, previousManual)
   if (writeError !== null) {
     const limitHint = isStorageLimitError(writeError)
       ? ' The plugin storage may be full or have a size limit.'
@@ -338,7 +409,7 @@ export async function applyDefaultBundle(
   )
   if (insightsError !== null) {
     try {
-      await restoreDatasetSnapshot(storage, model.dataset)
+      await restoreDatasetSnapshot(storage, previousManual)
     } catch {
       // Best effort rollback; the previous snapshot is validated on next open.
     }
@@ -367,7 +438,7 @@ export async function applyDefaultBundle(
       // Best effort rollback; the next open can repair the insights section.
     }
     try {
-      await restoreDatasetSnapshot(storage, model.dataset)
+      await restoreDatasetSnapshot(storage, previousManual)
     } catch {
       // Best effort rollback; the previous snapshot is validated on next open.
     }
@@ -409,7 +480,10 @@ export async function applyDefaultBundle(
     applied: true,
     importedCount,
     skipped,
-    model: { ...model, dataset: working, pending: null, insights: nextInsights, notice }
+    model: withManualDataset(
+      { ...model, pending: null, insights: nextInsights, notice },
+      working
+    )
   }
 }
 
@@ -419,7 +493,8 @@ export async function importPanelText(
   text: string,
   options: { agent?: string | null; fileName?: string | null } = {}
 ): Promise<PanelActionResult> {
-  const result = importUsageJson(text, model.dataset, { agent: options.agent })
+  const manual = manualDatasetOf(model)
+  const result = importUsageJson(text, manual, { agent: options.agent })
   if (!result.ok) {
     if (result.code === 'agent_required') {
       return {
@@ -455,7 +530,7 @@ export async function importPanelText(
     }
   }
 
-  const writeError = await writeDatasetAtomically(storage, result.dataset, model.dataset)
+  const writeError = await writeDatasetAtomically(storage, result.dataset, manual)
   if (writeError !== null) {
     const limitHint = isStorageLimitError(writeError)
       ? ' The plugin storage may be full or have a size limit.'
@@ -477,12 +552,65 @@ export async function importPanelText(
   return {
     ok: true,
     status: result.status,
-    model: {
-      ...model,
-      dataset: result.dataset,
+    model: withManualDataset(
+      {
+        ...model,
+        pending: null,
+        notice: { kind: 'success', text: result.message }
+      },
+      result.dataset
+    )
+  }
+}
+
+export function shouldShowClearData(model: PanelModel): boolean {
+  if (model.dataset.sources.length > 0) return true
+  const error = model.localUsage && model.localUsage.autoStateError
+  return error === 'storage_invalid' || error === 'storage_failed'
+}
+
+const CLEARED_NOTICE = 'Cleared all Token Galaxy data from this plugin.'
+
+export async function modelAfterUnconfirmedClear(storage: PanelStorage): Promise<PanelModel> {
+  const loaded = await loadPanelModel(storage)
+  const read = await readLocalAutoState(storage)
+  const autoState = read.ok ? read.state : null
+  const manual = manualDatasetOf(loaded)
+  const merged = mergeManualAndAuto(autoState, manual)
+  const nothingSaved =
+    read.ok &&
+    (autoState === null || autoState.rows.length === 0) &&
+    manual.sources.length === 0 &&
+    loaded.insights === null &&
+    loaded.notice === null
+  if (nothingSaved) {
+    return {
+      dataset: emptyDataset(),
+      manualDataset: emptyDataset(),
+      autoState: null,
+      localUsage: localUsageAfterClear(),
       pending: null,
-      notice: { kind: 'success', text: result.message }
+      insights: null,
+      displayInsights: null,
+      notice: { kind: 'info', text: CLEARED_NOTICE }
     }
+  }
+  return {
+    ...loaded,
+    dataset: merged.dataset,
+    manualDataset: manual,
+    autoState,
+    localUsage:
+      read.ok && read.state === null
+        ? localUsageAfterClear()
+        : snapshotAfterStorageRead(read),
+    pending: null,
+    displayInsights: buildDisplayInsights(
+      loaded.insights,
+      autoState?.rows ?? null,
+      manual.sources
+    ),
+    notice: loaded.notice
   }
 }
 
@@ -490,38 +618,42 @@ export async function clearPanelData(
   model: PanelModel,
   storage: PanelStorage
 ): Promise<PanelActionResult> {
+  // The worker already deleted automatic keys. Deleting them again can remove
+  // part of a refresh that finished after that clear.
   try {
     if (model.insights !== null) {
       await storage.delete(INSIGHTS_STORAGE_KEY)
     }
     await storage.delete(DATASET_STORAGE_KEY)
   } catch (error) {
-    if (model.insights !== null) {
-      try {
-        await storage.set(INSIGHTS_STORAGE_KEY, model.insights)
-      } catch {
-        // Best effort restore; the dataset delete either did not run or failed.
-      }
-    }
+    const reread = await modelAfterUnconfirmedClear(storage)
+    const empty = reread.dataset.sources.length === 0 && reread.insights === null && !reread.autoState
     return {
       ok: false,
       code: 'storage_failed',
-      model: {
-        ...model,
-        notice: {
-          kind: 'error',
-          text: `Could not clear saved data (${errorSummary(error)}). Existing data was kept.`
-        }
-      }
+      model: empty
+        ? reread
+        : {
+            ...reread,
+            notice: {
+              kind: 'error',
+              text: `Could not clear saved data (${errorSummary(error)}).`
+            }
+          }
     }
   }
   return {
     ok: true,
     model: {
+      ...model,
       dataset: emptyDataset(),
+      manualDataset: emptyDataset(),
+      autoState: null,
+      localUsage: model.localUsage ? localUsageAfterClear(model.localUsage) : null,
       pending: null,
       insights: null,
-      notice: { kind: 'info', text: 'Cleared all Token Galaxy data from this plugin.' }
+      displayInsights: null,
+      notice: { kind: 'info', text: CLEARED_NOTICE }
     }
   }
 }

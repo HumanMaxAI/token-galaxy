@@ -2,13 +2,14 @@
   "manifestVersion": 2,
   "id": "token-galaxy",
   "name": "Token Galaxy",
-  "version": "0.5.0",
-  "description": "Import local usage summaries and inspect Token Galaxy plus an Insights dashboard. No network, no worker.",
+  "version": "0.6.0",
+  "description": "Shows daily token usage per model from the Claude Code, Codex and DeepSeek Harness records on the computer running Orca. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
   "engines": {
-    "orca": ">=1.4.291"
+    "orca": ">=1.4.325"
   },
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
   "pluginApi": 1,
+  "main": "src/worker.ts",
   "contributes": {
     "panels": [
       {

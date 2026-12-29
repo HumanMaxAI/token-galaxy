@@ -48,7 +48,7 @@ tool works。把鼠标悬停或键盘聚焦在任意条形、行或热力图格�
 页面和导出的图片都保留主标题 **Token Galaxy**，副标题统一为 **My State of
 AI**（无句号）：
 
-标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.5.0`，独立页面和
+标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.6.0`，独立页面和
 Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片只保留主标题
 和副标题，不含版本号。
 
@@ -152,18 +152,87 @@ HTML 以 `0600` 权限原子写入，写入失败时已有的旧页面保持完�
 ## Orca 插件
 
 `orca-token-galaxy/` 是 Token Galaxy 的 Orca 侧栏插件，提供相同的 **Galaxy** 和
-**Insights** 页面，支持用户主动导入脱敏的用量 JSON，并把数据保存在插件自己的
-存储里；它没有 Worker、不联网、不扫描日志。详见
+**Insights** 页面，可以读取运行 Orca 的电脑上 Claude Code、Codex 和 DeepSeek
+Harness 默认目录里的每日 token 用量，也支持用户主动导入脱敏的用量 JSON。读取
+由 trusted-worker 后台程序完成，只把每日总数保存在插件自己的存储里，不发起
+网络请求。详见
 [orca-token-galaxy/README.md](orca-token-galaxy/README.md)。
+
+### 你批准的是什么
+
+Token Galaxy 会运行一个后台程序，权限和你的用户账户相同，Orca 不会把它关在
+沙箱里。从技术上说，有这种权限的程序可以读取和修改你的文件、使用已保存的
+登录、联网、运行其他程序。Token Galaxy 的代码不做这些事，我们也有测试检查，
+但 Orca 不会强制阻止。源代码是公开的。请在信任这个仓库时再安装。
+
+**读什么：** 运行 Orca 的那台电脑上，Claude Code（`~/.claude/projects`、
+`~/.config/claude/projects`）、Codex（`~/.codex/sessions`、
+`~/.codex/archived_sessions`）和 DeepSeek Harness（`~/.dsh/sessions`）默认目录
+里的会话记录文件。这些文件里也有你的对话。程序必须打开文件才能找到用量，保存
+日期、模型名、token 数、调用次数，以及每天哪些小时有活动。在你打开面板或点击刷新时读取。放在自定义目录
+里的记录不会被找到。
+Cursor 的记录不会自动读取；Cursor 用量仍然通过把 CSV 导出转换成 JSON 后手动
+导入。
+
+**不读、不存什么：** 不打开凭据、设置和提示词历史文件。不保存对话、标题、文件
+路径、项目名和会话号。
+
+**存什么：** 每天每个工具、每个模型的 token 总数（输入、缓存、输出和合计）、调用
+次数、每天哪些小时有活动、时区、上次更新时间，以及跳过的条数。这些计数也包括
+找到的文件数、读过的文件数、用过缓存的文件数，以及重复记录数。模型名按记录原样
+保存，所以私有部署的名称可能出现在面板和你导出的图片里。
+
+**存在哪：** 那台电脑上 Orca 数据目录里本插件的存储
+（`plugins-data/<插件标识>/storage.json`），没有加密。Orca 自己还会记录插件保存
+数据的时间，不含保存的内容。
+
+**联网：** Token Galaxy 不发起网络请求，不会把你的用量发送到任何地方。
+
+**统计谁的用量：** 那台电脑上你的用户账户里能找到的全部记录，包括在 Orca 之外
+的使用。它不是账单。
+
+**更新：** 只有更新需要新权限时，Orca 才会再次询问。其他代码改动会沿用你已有的
+批准。
+
+**停用和删除：** 用 `orca plugin list` 查看插件标识。
+`orca plugin disable <插件标识>` 停用插件，保留已存的总数。
+`orca plugin uninstall <插件标识>` 删除插件和它保存的数据。**清除数据** 会删除
+已存的总数，但再次打开面板会重新读取记录。以上操作都不会删除原始记录。
+
+面板在两个页面顶部显示 **Local usage** 卡片。平时它是一行：绿点、上次更新时间
+和小号 **Refresh** 按钮；点击这一行会展开来源、说明和合并规则。首次读取、没有
+记录和部分来源失败时显示完整卡片。同一来源同一天同时有自动数据和手动导入时，
+整天保留总数较大的那一份，绝不相加。Cursor 仍只支持手动导入，导出的图片不含
+Local usage 卡片。
+
+如果某次刷新因时间/数量上限中断了某个来源，已经读完的来源仍会保存并显示，没
+读完的来源标为没读到，已读过的文件会留在 worker 的内存缓存里，下次点
+**Refresh** 接着读，而不是从头开始。自动读取还会汇总输入、缓存、输出 token、
+调用次数和活跃小时，因此只有自动数据时也能显示缓存占比、Weekly rhythm 和
+How each tool works。费用仍只来自手动导入；自动与手动重叠的来源/日期不会重复
+相加。
+
+### 界面提示文案
+
+首次打开时面板显示：
+
+> Checking this computer for Claude Code, Codex and DeepSeek Harness usage records. Read only; checks only when the panel opens or you refresh.
+
+清除数据确认：
+
+> 删除 Token Galaxy 保存的总数（包括导入的数据）？原始记录不受影响。再次打开
+> 面板会重新读取。原始记录已被清理的日期无法恢复。
 
 ### 安装面板
 
-需要 Orca 1.4.291 或更高版本。插件只申请 `storage:own` 权限，以
-`sandboxed-ui` 运行，没有 worker，也没有 `main` 入口。
+需要 Orca 1.4.325 或更高版本。插件只申请 `storage:own` 权限，以
+`trusted-worker` 运行，并带一个后台 `main` 入口。正式使用时建议安装已核对的
+固定标签，不要直接跟随默认分支。
 
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
+git checkout v0.6.0
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
@@ -172,7 +241,9 @@ Orca 会列出申请的权限，并给出带 `--approve` 的完整命令，照�
 清单）。
 
 装好后在 Orca 右侧栏打开 **Token Galaxy**，点击 **Import JSON** 选择用量汇总
-JSON 文件。可以在仓库根目录运行下面的命令生成 Claude Code 用量文件：
+JSON 文件。打开面板时也会让 trusted-worker 读取默认本地记录目录；点击
+**Refresh** 可以再次读取。可以在仓库根目录运行下面的命令生成 Claude Code 用量
+文件：
 
 ```sh
 python3 scripts/claude_usage.py --out claude_usage.json

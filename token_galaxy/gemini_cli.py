@@ -66,14 +66,17 @@ def usage(tok):
     out_v = out or 0
     thoughts_v = thoughts or 0
     tool_v = tool or 0
-    # Gemini CLI input already includes cached tokens, and total == input + output + thoughts + tool.
-    # Normalize to Codex semantics: output_tokens includes reasoning/thoughts and tool tokens.
-    norm_output = out_v + thoughts_v + tool_v
-    computed_total = inp_v + norm_output
+    # Gemini CLI input already includes cached tokens.
+    # Published total is input + output + thoughts + tool.
+    # Tool tokens are request-side, so they join input. Thoughts stay in output.
+    # The grand total does not change.
+    norm_input = inp_v + tool_v
+    norm_output = out_v + thoughts_v
+    computed_total = norm_input + norm_output
     norm_total = total_raw if (total_raw is not None and total_raw >= computed_total) else computed_total
     return (
         {
-            "input_tokens": inp_v,
+            "input_tokens": norm_input,
             "cached_input_tokens": cached_v,
             "output_tokens": norm_output,
             "reasoning_output_tokens": thoughts_v,
@@ -301,8 +304,8 @@ def main():
         "summary": aggregate(rows)[0],
         "diagnostics": stats,
         "notes": [
-            "input_tokens already includes cached_input_tokens",
-            "output_tokens includes reasoning_output_tokens (thoughts) and tool tokens",
+            "input_tokens includes cached tokens and tool tokens",
+            "output_tokens includes reasoning_output_tokens (thoughts)",
             "duplicate message IDs in append-only .jsonl logs are deduplicated keeping the largest snapshot",
             "usage is based on surviving local logs, not verified billing",
         ],

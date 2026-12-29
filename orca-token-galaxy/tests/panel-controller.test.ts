@@ -6,8 +6,11 @@ import {
   importPanelText,
   initialModel,
   loadPanelModel,
+  modelAfterUnconfirmedClear,
+  shouldShowClearData,
   type PanelStorage
 } from '../src/panel/controller'
+import { initialLocalLoadingSnapshot } from '../src/panel/local-usage'
 
 const TZ = 'Asia/Singapore'
 
@@ -346,5 +349,49 @@ describe('storage failures and clearing', () => {
     const loaded = await loadPanelModel(storage)
     assert.equal(loaded.dataset.sources.length, 0)
     assert.ok(loaded.notice?.kind === 'error')
+  })
+
+  test('clear button stays visible when auto data failed and there is no manual data', () => {
+    const empty = initialModel()
+    assert.equal(shouldShowClearData(empty), false)
+    const failed = {
+      ...empty,
+      localUsage: {
+        ...initialLocalLoadingSnapshot(),
+        reading: false,
+        autoStateError: 'storage_invalid' as const
+      }
+    }
+    assert.equal(shouldShowClearData(failed), true)
+    const storageFailed = {
+      ...empty,
+      localUsage: {
+        ...initialLocalLoadingSnapshot(),
+        reading: false,
+        autoStateError: 'storage_failed' as const
+      }
+    }
+    assert.equal(shouldShowClearData(storageFailed), true)
+  })
+
+  test('a lost clear response shows what storage holds and does not say data was kept', async () => {
+    const storage = new FakeStorage()
+    const seeded = await importPanelText(initialModel(), storage, claudeText())
+    assert.ok(seeded.ok)
+    await storage.delete(DATASET_STORAGE_KEY)
+    const cleared = await modelAfterUnconfirmedClear(storage)
+    assert.equal(cleared.dataset.sources.length, 0)
+    assert.equal(cleared.insights, null)
+    assert.match(cleared.notice?.text ?? '', /Cleared/)
+    assert.equal((cleared.notice?.text ?? '').includes('Existing data was kept'), false)
+    assert.equal((cleared.notice?.text ?? '').includes('已保留'), false)
+
+    const again = await importPanelText(initialModel(), storage, claudeText())
+    assert.ok(again.ok)
+    const kept = await modelAfterUnconfirmedClear(storage)
+    assert.equal(kept.dataset.sources.length, 1)
+    assert.equal(datasetTotalTokens(kept.dataset), 150)
+    assert.equal((kept.notice?.text ?? '').includes('Existing data was kept'), false)
+    assert.equal((kept.notice?.text ?? '').includes('已保留'), false)
   })
 })

@@ -156,6 +156,8 @@ describe('installed default bundle', () => {
   test('the repository default is empty and does nothing', async () => {
     assert.equal(DEFAULT_BUNDLE.id, '')
     assert.deepEqual(DEFAULT_BUNDLE.files, [])
+    assert.equal(DEFAULT_BUNDLE.insights, undefined)
+    assert.deepEqual(Object.keys(DEFAULT_BUNDLE).sort(), ['files', 'id'])
     const storage = new FakeStorage()
     const result = await applyDefaultBundle(initialModel(), storage, DEFAULT_BUNDLE)
     assert.equal(result.applied, false)

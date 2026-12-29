@@ -13,7 +13,11 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
+import signal
 import sqlite3
+import stat
 import sys
 import tempfile
 from zoneinfo import ZoneInfo
@@ -29,6 +33,12 @@ PROVIDERS = frozenset((
     "amazon-bedrock", "anthropic", "azure", "deepseek", "github-copilot",
     "google", "google-vertex", "groq", "mistral", "moonshotai", "openai",
     "opencode", "openrouter", "xai", "zai"))
+COPY_PREFIX = "opencode-db-"
+COPY_STAGE_PREFIX = ".token-galaxy-opencode-stage-"
+COPY_MARKER = ".token-galaxy-opencode-copy"
+COPY_MARKER_PREFIX = "token-galaxy-opencode-copy-v1"
+_ACTIVE_COPY_DIRS = set()
+_SIGNAL_PREVIOUS = {}
 
 
 def data_home():
@@ -106,13 +116,254 @@ def json_files(home):
                 yield path
 
 
-def read_db(path):
-    """Return (v1, v2) lists of (session, created ms, data text)."""
-    # Without a WAL file OpenCode is closed and the database is complete.
-    # immutable then stops SQLite from leaving new -wal and -shm files behind.
-    closed = not path.with_name(path.name + "-wal").exists()
-    con = sqlite3.connect(path.as_uri() + ("?immutable=1" if closed else "?mode=ro"), uri=True)
+def _current_uid():
+    getter = getattr(os, "getuid", None)
+    if not callable(getter):
+        return -1
     try:
+        return int(getter())
+    except OSError:
+        return -1
+
+
+def _write_copy_marker(directory: Path) -> None:
+    marker = directory / COPY_MARKER
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(marker, flags, 0o600)
+    try:
+        payload = (
+            f"{COPY_MARKER_PREFIX}\n"
+            f"pid={os.getpid()}\n"
+            f"uid={_current_uid()}\n"
+        ).encode("utf-8")
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
+
+
+def _read_copy_marker(directory: Path):
+    """Return (pid, uid) only for a marked private copy owned by this user."""
+    uid = _current_uid()
+    try:
+        directory_stat = directory.lstat()
+        if stat.S_ISLNK(directory_stat.st_mode) or not stat.S_ISDIR(directory_stat.st_mode):
+            return None
+        if uid >= 0 and directory_stat.st_uid != uid:
+            return None
+        if not (
+            directory.name.startswith(COPY_PREFIX)
+            or directory.name.startswith(COPY_STAGE_PREFIX)
+        ):
+            return None
+        marker = directory / COPY_MARKER
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(marker, flags)
+        try:
+            raw = os.read(fd, 257)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    if len(raw) > 256:
+        return None
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
+    if len(lines) < 3 or lines[0] != COPY_MARKER_PREFIX:
+        return None
+    values = {}
+    for line in lines[1:]:
+        if "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = value
+    try:
+        pid = int(values["pid"])
+        marker_uid = int(values["uid"])
+    except (KeyError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if uid >= 0 and marker_uid != uid:
+        return None
+    return pid, marker_uid
+
+
+def _remove_owned_copy_dir(directory: Path, *, require_marker: bool) -> bool:
+    try:
+        info = directory.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return False
+    uid = _current_uid()
+    if uid >= 0 and info.st_uid != uid:
+        return False
+    if not (
+        directory.name.startswith(COPY_PREFIX)
+        or directory.name.startswith(COPY_STAGE_PREFIX)
+    ):
+        return False
+    if require_marker and _read_copy_marker(directory) is None:
+        return False
+    try:
+        shutil.rmtree(directory)
+        return True
+    except OSError:
+        return False
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+
+
+def _cleanup_active_copy_dirs() -> None:
+    for directory in list(_ACTIVE_COPY_DIRS):
+        if _remove_owned_copy_dir(directory, require_marker=False):
+            _ACTIVE_COPY_DIRS.discard(directory)
+        else:
+            try:
+                if not directory.exists():
+                    _ACTIVE_COPY_DIRS.discard(directory)
+            except OSError:
+                _ACTIVE_COPY_DIRS.discard(directory)
+
+
+def _cleanup_stale_copy_dirs() -> None:
+    """Remove dead marked copies left by an earlier killed process.
+
+    Active copies belonging to another live process (or this process) are
+    left alone; directories without our exact marker are never touched.
+    """
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError:
+        return
+    for entry in entries:
+        if not (
+            entry.name.startswith(COPY_PREFIX)
+            or entry.name.startswith(COPY_STAGE_PREFIX)
+        ):
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        directory = Path(entry.path)
+        marker = _read_copy_marker(directory)
+        if marker is None:
+            continue
+        pid, _marker_uid = marker
+        if _pid_is_alive(pid):
+            continue
+        _remove_owned_copy_dir(directory, require_marker=True)
+
+
+def _copy_signal_handler(signum, _frame) -> None:
+    _cleanup_active_copy_dirs()
+    try:
+        signal.signal(signum, signal.SIG_DFL)
+    except (OSError, ValueError):
+        pass
+    try:
+        os.kill(os.getpid(), signum)
+    except OSError:
+        os._exit(128 + signum)
+
+
+def _install_copy_signal_handlers():
+    saved = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        signum = getattr(signal, name, None)
+        if signum is None:
+            continue
+        try:
+            previous = signal.getsignal(signum)
+            if previous == signal.SIG_IGN:
+                continue
+            signal.signal(signum, _copy_signal_handler)
+        except (OSError, ValueError):
+            continue
+        saved[signum] = previous
+        _SIGNAL_PREVIOUS[signum] = previous
+    return saved
+
+
+def _restore_copy_signal_handlers(saved) -> None:
+    for signum, previous in saved.items():
+        try:
+            if signal.getsignal(signum) == _copy_signal_handler:
+                signal.signal(signum, previous)
+        except (OSError, ValueError):
+            pass
+        _SIGNAL_PREVIOUS.pop(signum, None)
+
+
+def _create_marked_copy_dir() -> Path:
+    """Create the private copy dir with its marker before it becomes visible
+    under the opencode-db-* name, so even SIGKILL leaves a marked directory."""
+    tmp_root = Path(tempfile.gettempdir())
+    staging = Path(tempfile.mkdtemp(prefix=COPY_STAGE_PREFIX, dir=tmp_root))
+    _ACTIVE_COPY_DIRS.add(staging)
+    try:
+        os.chmod(staging, 0o700)
+        _write_copy_marker(staging)
+        final = None
+        for _ in range(100):
+            candidate = tmp_root / f"{COPY_PREFIX}{secrets.token_hex(8)}"
+            if not candidate.exists():
+                final = candidate
+                break
+        if final is None:
+            raise OSError("could not allocate temporary copy directory")
+        _ACTIVE_COPY_DIRS.add(final)
+        os.rename(staging, final)
+        _ACTIVE_COPY_DIRS.discard(staging)
+        return final
+    except BaseException:
+        _ACTIVE_COPY_DIRS.discard(staging)
+        _remove_owned_copy_dir(staging, require_marker=False)
+        _ACTIVE_COPY_DIRS.discard(staging)
+        raise
+
+
+def read_db(path):
+    """Return (v1, v2) lists of (session, created ms, data text).
+
+    The database and any non-symlink ``-wal`` / ``-shm`` siblings are copied into a
+    private temporary directory and opened there. Opening the original in place can
+    create new ``-shm`` / ``-wal`` files next to the user's database, and a read-only
+    open that cannot use the WAL can miss rows that exist only in the WAL.
+    """
+    if path.is_symlink() or not path.is_file():
+        raise OSError("not a regular database file")
+    _cleanup_stale_copy_dirs()
+    saved_signals = _install_copy_signal_handlers()
+    tmp_path = None
+    con = None
+    try:
+        tmp_path = _create_marked_copy_dir()
+        copy_path = tmp_path / "opencode.db"
+        shutil.copyfile(path, copy_path, follow_symlinks=False)
+        for suffix in ("-wal", "-shm"):
+            sibling = Path(str(path) + suffix)
+            if sibling.is_symlink() or not sibling.is_file():
+                continue
+            shutil.copyfile(sibling, Path(str(copy_path) + suffix), follow_symlinks=False)
+        con = sqlite3.connect(copy_path.resolve().as_uri() + "?mode=ro", uri=True)
         # One read transaction, so both tables come from the same snapshot.
         con.execute("BEGIN")
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -124,10 +375,19 @@ def read_db(path):
                              " WHERE type IN ('assistant', 'compaction')").fetchall()
         return v1, v2
     finally:
-        con.close()
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+        if tmp_path is not None:
+            _ACTIVE_COPY_DIRS.discard(tmp_path)
+            _remove_owned_copy_dir(tmp_path, require_marker=False)
+        _restore_copy_signal_handlers(saved_signals)
 
 
 def collect(home, tz, *, include_sessions=True):
+    _cleanup_stale_copy_dirs()
     stats = collections.Counter({k: 0 for k in (
         "files_found", "files_read", "unreadable_files", "invalid_lines", "usage_events",
         "duplicate_events", "undated_events", "missing_model_events")})

@@ -84,6 +84,7 @@ def collect(root, tz, *, allow_missing_zstd=False):
         raise SystemExit("Older Codex logs are compressed. Install zstd (brew install zstd) and run again.")
     candidates = defaultdict(list)
     forked = set()
+    file_candidates = []
     stats = dict(files_found=len(files), files_read=0, invalid_lines=0,
                  unreadable_files=0, undated_events=0, duplicate_events=0,
                  reset_events=0, replayed_events=0, incomplete_fields=0, missing_model_events=0,
@@ -95,6 +96,8 @@ def collect(root, tz, *, allow_missing_zstd=False):
         sid = pseudonym(file.name.removesuffix(".zst").removesuffix(".jsonl"))
         model = "unknown"
         provider = "unknown"
+        forked_from_id = None
+        session_meta_seen = False
         events = []
         try:
             with open_log(file) as fp:
@@ -111,12 +114,22 @@ def collect(root, tz, *, allow_missing_zstd=False):
                         continue
                     kind = obj.get("type")
                     if kind == "session_meta":
-                        if isinstance(p.get("id"), str):
-                            sid = pseudonym(p["id"])
-                        model = safe_label(p.get("model", model))
-                        provider = safe_label(p.get("model_provider", provider))
-                        if p.get("forked_from_id"):
-                            forked.add(sid)
+                        # Only the first session_meta line owns this file's
+                        # session identity/fork metadata; a later replayed
+                        # parent session_meta must not reassign the file.
+                        if not session_meta_seen:
+                            session_meta_seen = True
+                            if isinstance(p.get("id"), str):
+                                sid = pseudonym(p["id"])
+                            model = safe_label(p.get("model", model))
+                            provider = safe_label(p.get("model_provider", provider))
+                            raw_forked = p.get("forked_from_id")
+                            if raw_forked:
+                                forked_from_id = (
+                                    pseudonym(raw_forked)
+                                    if isinstance(raw_forked, str) and raw_forked
+                                    else ""
+                                )
                     elif kind == "turn_context":
                         model = safe_label(p.get("model", model))
                         provider = safe_label(p.get("model_provider", provider))
@@ -141,7 +154,21 @@ def collect(root, tz, *, allow_missing_zstd=False):
             continue
         if events:
             stats["files_with_usage"] += 1
-            candidates[sid].extend(events)
+            file_candidates.append((sid, forked_from_id, events))
+
+    # A malformed or orphan forked file only disqualifies itself; another file
+    # with the same session id (for example a continuation split file) still
+    # contributes its events. Forked sessions whose parent session is not
+    # present in the same scan are skipped.
+    session_ids_with_events = {sid for sid, _parent, _events in file_candidates}
+    for sid, parent, events in file_candidates:
+        if parent is not None and (
+            parent == "" or parent == sid or parent not in session_ids_with_events
+        ):
+            continue
+        candidates[sid].extend(events)
+        if parent is not None:
+            forked.add(sid)
 
     rows = []
     # Merge duplicate active/archive copies by session identity. Delta cumulative

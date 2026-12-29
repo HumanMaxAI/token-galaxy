@@ -569,7 +569,9 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
       } else {
         const model = options.getModel()
         const effectiveInsights =
-          model.insights ?? options.insightsFallback?.() ?? null
+          (model.displayInsights !== undefined ? model.displayInsights : model.insights) ??
+          options.insightsFallback?.() ??
+          null
         const report = computeInsightsReport(
           toUsagePoints(model.dataset),
           effectiveInsights,

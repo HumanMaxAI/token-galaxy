@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -30,6 +31,9 @@ FIELDS = (
 )
 IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,150}$")
 EFFORT_RE = re.compile(r"\((low|medium|high|xhigh)\)\s*$", re.IGNORECASE)
+# Display names are free text. Without an internal model id, only names that
+# already use a model prefix this collector understands are kept.
+DISPLAY_MODEL_PREFIXES = ("gemini", "claude", "gpt", "codex")
 
 
 def _decode_pb_fields(buf):
@@ -204,6 +208,13 @@ def _extract_gen_meta(blob):
     return exec_id, enum_id, f19, f21
 
 
+def _display_name_model(text):
+    slug = re.sub(r"[^A-Za-z0-9_.:-]+", "-", text.strip().lower()).strip("-")
+    if not any(slug.startswith(prefix) for prefix in DISPLAY_MODEL_PREFIXES):
+        return "unknown"
+    return label(slug)
+
+
 def _resolve_db_model(f19, f21):
     effort = None
     if isinstance(f21, str) and f21.strip():
@@ -218,22 +229,37 @@ def _resolve_db_model(f19, f21):
             candidate = base
         return label(candidate)
     if isinstance(f21, str) and f21.strip():
-        slug = re.sub(r"[^A-Za-z0-9_.:-]+", "-", f21.strip().lower()).strip("-")
-        return label(slug)
+        return _display_name_model(f21)
     if base:
         return label(base)
     return "unknown"
 
 
 def _load_conv_db(db_path):
-    """Read-only load of step_index -> model and step usage from conversations/<id>.db."""
+    """Read-only load of step_index -> model and step usage from conversations/<id>.db.
+
+    The database and any non-symlink ``-wal`` / ``-shm`` siblings are copied into a
+    private temporary directory and opened there. Opening the original in place can
+    create new ``-shm`` / ``-wal`` files next to the user's database, and a read-only
+    open that cannot use the WAL can miss rows that exist only in the WAL.
+    """
     if db_path.is_symlink() or not db_path.is_file():
         return None
     step_models = {}
     db_steps = {}
     con = None
+    tmp = None
     try:
-        uri = db_path.resolve().as_uri() + "?mode=ro"
+        tmp = tempfile.TemporaryDirectory(prefix="agy-db-")
+        os.chmod(tmp.name, 0o700)
+        copy_path = Path(tmp.name) / "conv.db"
+        shutil.copyfile(db_path, copy_path, follow_symlinks=False)
+        for suffix in ("-wal", "-shm"):
+            sibling = Path(str(db_path) + suffix)
+            if sibling.is_symlink() or not sibling.is_file():
+                continue
+            shutil.copyfile(sibling, Path(str(copy_path) + suffix), follow_symlinks=False)
+        uri = copy_path.resolve().as_uri() + "?mode=ro"
         con = sqlite3.connect(uri, uri=True)
         cur = con.cursor()
         exec_models = {}
@@ -273,6 +299,7 @@ def _load_conv_db(db_path):
                         "usage": usage_dict,
                         "rid": rid,
                     }
+        return step_models, db_steps
     except (sqlite3.Error, OSError, ValueError):
         return None
     finally:
@@ -281,7 +308,8 @@ def _load_conv_db(db_path):
                 con.close()
             except sqlite3.Error:
                 pass
-    return step_models, db_steps
+        if tmp is not None:
+            tmp.cleanup()
 
 
 def _db_files_in(roots):

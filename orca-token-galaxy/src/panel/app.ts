@@ -69,9 +69,17 @@ export interface ImportUi {
   onRender(model: PanelModel): void
 }
 
+export interface LocalUsageUi {
+  element: HTMLElement
+  onRender(model: PanelModel): void
+  onReady(): void
+  isFirstLoading(): boolean
+}
+
 export interface TokenGalaxyOptions {
   initialModel: PanelModel
   createImportUi?: (context: AppContext) => ImportUi
+  createLocalUsageUi?: (context: AppContext) => LocalUsageUi
   ensureStyles?: () => void
   loadModel?: () => Promise<PanelModel>
   emptyText: string
@@ -180,6 +188,9 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   if (importUi) header.append(pageSeg.root, saveButton, importUi.headerButton)
   else header.append(pageSeg.root, saveButton)
   root.append(header)
+  const localUi = options.createLocalUsageUi
+    ? options.createLocalUsageUi(context)
+    : null
 
   // Notice
   const notice = el('div', { className: 'tg-notice', testId: 'notice' })
@@ -189,6 +200,7 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   notice.hidden = true
   root.append(notice)
 
+  if (localUi) root.append(localUi.element)
   if (importUi) root.append(importUi.panel)
 
   // Empty state: only the import entry and one explanation sentence.
@@ -1498,7 +1510,9 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     insightsRoot.replaceChildren()
     if (model.dataset.sources.length === 0) return
     const effectiveInsights =
-      model.insights ?? options.insightsFallback?.() ?? null
+      (model.displayInsights !== undefined ? model.displayInsights : model.insights) ??
+      options.insightsFallback?.() ??
+      null
     const report = computeInsightsReport(
       toUsagePoints(model.dataset),
       effectiveInsights,
@@ -1643,6 +1657,7 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   }
 
   function renderPanel(): void {
+    localUi?.onRender(model)
     if (model.notice) {
       notice.hidden = false
       notice.className = `tg-notice tg-notice-${model.notice.kind}`
@@ -1658,7 +1673,7 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     saveButton.hidden = !hasData
     saveButton.disabled = !hasData
     exportUi.sync(hasData, view.page)
-    emptyState.hidden = hasData
+    emptyState.hidden = hasData || (localUi?.isFirstLoading() ?? false)
     chart.hidden = !showChart
     insightsRoot.hidden = !showInsights
     root.classList.toggle('tg-insights-page', view.page === 'insights')
@@ -1728,12 +1743,16 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   })
 
   renderPanel()
+  const startLocalUsage = (): void => {
+    localUi?.onReady()
+  }
   if (options.loadModel) {
     void options
       .loadModel()
       .then((loaded) => {
         model = loaded
         renderPanel()
+        startLocalUsage()
       })
       .catch((error: unknown) => {
         model = {
@@ -1746,6 +1765,9 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
           }
         }
         renderPanel()
+        startLocalUsage()
       })
+  } else {
+    startLocalUsage()
   }
 }

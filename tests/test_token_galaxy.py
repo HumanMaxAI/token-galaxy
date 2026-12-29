@@ -5,11 +5,14 @@ import os
 from pathlib import Path
 import re
 import html as html_std
+import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -683,7 +686,7 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertEqual(
             insights["tools"][5],
-            {"agent": "Gemini CLI", "input": 300, "cached": 140, "output": 80, "calls": 2},
+            {"agent": "Gemini CLI", "input": 310, "cached": 140, "output": 70, "calls": 2},
         )
         self.assertGreater(sum(sum(row) for row in insights["hours"]), 0)
 
@@ -1369,6 +1372,131 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertEqual(stats["missing_model_events"], 0)
 
+    def test_agy_reads_wal_only_rows_without_changing_user_directory(self) -> None:
+        import signal
+        import sqlite3
+        from zoneinfo import ZoneInfo
+        from token_galaxy import agy as agy_mod
+
+        def enc_varint(val: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = val & 0x7F
+                val >>= 7
+                if val:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def pb_varint(field: int, val: int) -> bytes:
+            return enc_varint((field << 3) | 0) + enc_varint(val)
+
+        def pb_bytes(field: int, payload: bytes) -> bytes:
+            return enc_varint((field << 3) | 2) + enc_varint(len(payload)) + payload
+
+        def pb_str(field: int, text: str) -> bytes:
+            return pb_bytes(field, text.encode("utf-8"))
+
+        def make_gen_meta(exec_id: str, enum_id: int, model: str) -> bytes:
+            inner = pb_varint(3, enum_id) + pb_str(19, model)
+            return pb_str(4, exec_id) + pb_bytes(1, inner)
+
+        def make_step(ts_sec: int, exec_id: str, enum_id: int, raw_in: int, out_tok: int, cache_read: int, rid: str) -> bytes:
+            ts_msg = pb_varint(1, ts_sec)
+            u_msg = pb_varint(1, enum_id) + pb_varint(2, raw_in) + pb_varint(3, out_tok) + pb_varint(5, cache_read) + pb_str(7, rid)
+            return pb_bytes(1, ts_msg) + pb_bytes(9, u_msg) + pb_varint(11, enum_id) + pb_str(12, exec_id)
+
+        agy_home = self.root / "agy-wal"
+        db_path = agy_home / "conversations" / "conv-wal.db"
+        db_path.parent.mkdir(parents=True)
+        # 2026-08-18T00:00:00Z and one minute later.
+        old_ts = 1787011200
+        new_ts = 1787011260
+        # Closing a SQLite connection checkpoints and deletes the WAL. Kill the
+        # writer so the newest row stays only in the WAL, the way a crash would.
+        pid = os.fork()
+        if pid == 0:
+            con = sqlite3.connect(db_path)
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+            con.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)")
+            con.execute(
+                "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)",
+                (0, make_gen_meta("e-wal", 1298, "gemini-3.5-flash")),
+            )
+            con.execute(
+                "INSERT INTO steps (idx, metadata) VALUES (?, ?)",
+                (1, make_step(old_ts, "e-wal", 1298, 100, 10, 20, "rid-checkpointed")),
+            )
+            con.commit()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute(
+                "INSERT INTO steps (idx, metadata) VALUES (?, ?)",
+                (2, make_step(new_ts, "e-wal", 1298, 400, 40, 60, "rid-wal-only")),
+            )
+            con.commit()
+            os.kill(os.getpid(), signal.SIGKILL)
+            os._exit(1)
+        os.waitpid(pid, 0)
+
+        wal_path = Path(str(db_path) + "-wal")
+        self.assertTrue(wal_path.is_file())
+        self.assertGreater(wal_path.stat().st_size, 0)
+
+        # Main database alone does not contain the newest row.
+        db_only = self.root / "db-only.db"
+        shutil.copyfile(db_path, db_only)
+        alone = sqlite3.connect(db_only)
+        alone_rids = []
+        for (blob,) in alone.execute("SELECT metadata FROM steps"):
+            text = blob.decode("utf-8", errors="ignore")
+            if "rid-wal-only" in text:
+                alone_rids.append("rid-wal-only")
+            if "rid-checkpointed" in text:
+                alone_rids.append("rid-checkpointed")
+        alone.close()
+        self.assertIn("rid-checkpointed", alone_rids)
+        self.assertNotIn("rid-wal-only", alone_rids)
+
+        def snapshot(root: Path) -> dict:
+            listed = {}
+            for path in sorted(root.rglob("*")):
+                rel = str(path.relative_to(root))
+                if path.is_symlink():
+                    listed[rel] = ("link", os.readlink(path))
+                elif path.is_file():
+                    listed[rel] = ("file", path.read_bytes(), path.stat().st_mode)
+                else:
+                    listed[rel] = ("dir",)
+            return listed
+
+        before = snapshot(agy_home)
+        rows, _stats = agy_mod.collect([agy_home / "brain"], ZoneInfo("UTC"))
+        after = snapshot(agy_home)
+        self.assertEqual(before, after)
+        self.assertEqual(sorted(row["total_tokens"] for row in rows), [130, 500])
+
+    def test_agy_display_name_without_internal_model_uses_known_prefixes_only(self) -> None:
+        from token_galaxy.agy import _resolve_db_model
+
+        self.assertEqual(_resolve_db_model("", "my private note"), "unknown")
+        self.assertEqual(_resolve_db_model("gemini-default", "my private note"), "unknown")
+        self.assertEqual(
+            _resolve_db_model("", "fix login for the account in the secret notes folder"),
+            "unknown",
+        )
+        self.assertEqual(_resolve_db_model("", "Gemini 3.5 Flash"), "gemini-3.5-flash")
+        self.assertEqual(
+            _resolve_db_model("gemini-default", "Gemini 3.5 Flash (High)"),
+            "gemini-3.5-flash-high",
+        )
+        self.assertEqual(
+            _resolve_db_model("gemini-3.8-flash", "anything else (High)"),
+            "gemini-3.8-flash-high",
+        )
+
     def test_opencode_counts_each_call_once_across_formats_and_forks(self) -> None:
         from zoneinfo import ZoneInfo
         from token_galaxy import opencode
@@ -1519,6 +1647,71 @@ class StandaloneCliTests(unittest.TestCase):
 
         self.assertEqual(totals("deepseek"), {"opencode": 50, "deepseek": 350})
         self.assertEqual(totals("openrouter"), {"opencode": 50, "deepseek": 400})
+
+    def test_opencode_reads_wal_only_rows_without_changing_user_directory(self) -> None:
+        import signal
+        from zoneinfo import ZoneInfo
+        from token_galaxy import opencode
+
+        home = self.root / "opencode-wal"
+        db_path = home / "opencode.db"
+        db_path.parent.mkdir(parents=True)
+        t = OPENCODE_DAY_1
+        old = opencode_v1(t, "glm-5", opencode_tokens(10, 5, total=15))
+        new = opencode_v1(t + 60_000, "glm-5", opencode_tokens(40, 10, total=50))
+        # Closing a SQLite connection checkpoints and deletes the WAL. Kill the
+        # writer so the newest row stays only in the WAL.
+        pid = os.fork()
+        if pid == 0:
+            con = sqlite3.connect(db_path)
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute(
+                "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER,"
+                " time_updated INTEGER, data TEXT)"
+            )
+            con.execute(
+                "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+                ("msg-old", "ses-wal", t, t, json.dumps(old)),
+            )
+            con.commit()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute(
+                "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+                ("msg-new", "ses-wal", t + 60_000, t + 60_000, json.dumps(new)),
+            )
+            con.commit()
+            os.kill(os.getpid(), signal.SIGKILL)
+            os._exit(1)
+        os.waitpid(pid, 0)
+
+        wal_path = Path(str(db_path) + "-wal")
+        self.assertTrue(wal_path.is_file())
+        self.assertGreater(wal_path.stat().st_size, 0)
+        db_only = self.root / "opencode-db-only.db"
+        shutil.copyfile(db_path, db_only)
+        alone = sqlite3.connect(db_only)
+        alone_text = " ".join(row[0] for row in alone.execute("SELECT data FROM message"))
+        alone.close()
+        self.assertIn('"input": 10', alone_text)
+        self.assertNotIn('"input": 40', alone_text)
+
+        def snapshot(root: Path) -> dict:
+            listed = {}
+            for path in sorted(root.rglob("*")):
+                rel = str(path.relative_to(root))
+                if path.is_symlink():
+                    listed[rel] = ("link", os.readlink(path))
+                elif path.is_file():
+                    listed[rel] = ("file", path.read_bytes(), path.stat().st_mode)
+                else:
+                    listed[rel] = ("dir",)
+            return listed
+
+        before = snapshot(home)
+        rows, _stats = opencode.collect(home, ZoneInfo("UTC"))
+        after = snapshot(home)
+        self.assertEqual(before, after)
+        self.assertEqual(sorted(row["total_tokens"] for row in rows), [15, 50])
 
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
@@ -3598,7 +3791,7 @@ class VersionAndReleaseDocsTests(unittest.TestCase):
 
     def test_readmes_document_panel_install_and_current_charts(self) -> None:
         required = [
-            "1.4.291",
+            "1.4.325",
             "https://github.com/HumanMaxAI/token-galaxy",
             'orca plugin install "$PWD/orca-token-galaxy"',
             "--approve",
@@ -4021,12 +4214,360 @@ class ScriptWrapperTests(unittest.TestCase):
         gemini_report = json.loads((work / "gemini_cli_usage.json").read_text(encoding="utf-8"))
         self.assertEqual(gemini_report["agent"], "gemini-cli")
         self.assertEqual(gemini_report["summary"]["total_tokens"], 380)
-        self.assertEqual(gemini_report["summary"]["input_tokens"], 300)
+        self.assertEqual(gemini_report["summary"]["input_tokens"], 310)
         self.assertEqual(gemini_report["summary"]["cached_input_tokens"], 140)
-        self.assertEqual(gemini_report["summary"]["output_tokens"], 80)
+        self.assertEqual(gemini_report["summary"]["output_tokens"], 70)
         self.assertEqual(gemini_report["summary"]["reasoning_output_tokens"], 25)
         self.assertEqual(len(gemini_report["active_hours"]), 2)
         self.assertEqual(stat.S_IMODE((work / "gemini_cli_usage.json").stat().st_mode), 0o600)
+
+
+class CodexSessionIdentityTests(unittest.TestCase):
+    def _meta(self, ts, id, model, forked_from=None):
+        payload = {"id": id, "model": model, "model_provider": "openai"}
+        if forked_from is not None:
+            payload["forked_from_id"] = forked_from
+        return {"type": "session_meta", "timestamp": ts, "payload": payload}
+
+    def _event(self, ts, total, last):
+        return {
+            "type": "event_msg",
+            "timestamp": ts,
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": total,
+                        "output_tokens": 0,
+                        "total_tokens": total,
+                    },
+                    "last_token_usage": {
+                        "input_tokens": last,
+                        "output_tokens": 0,
+                        "total_tokens": last,
+                    },
+                },
+            },
+        }
+
+    def _write(self, root, name, lines):
+        directory = root / ".codex" / "sessions" / "2026" / "12" / "29"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / name
+        path.write_text(
+            "\n".join(json.dumps(line) for line in lines) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_multi_session_meta_child_file_counts_parent_and_child(self):
+        from zoneinfo import ZoneInfo
+        from token_galaxy import codex
+        from token_galaxy.codex import pseudonym
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "rollout-parent.jsonl",
+                [
+                    self._meta("2026-12-29T00:00:00Z", "parent-session", "gpt-parent"),
+                    self._event("2026-12-29T01:00:00Z", 100, 100),
+                    self._event("2026-12-29T01:10:00Z", 200, 100),
+                    self._event("2026-12-29T01:20:00Z", 300, 100),
+                ],
+            )
+            self._write(
+                root,
+                "rollout-child.jsonl",
+                [
+                    self._meta(
+                        "2026-12-29T02:00:00Z",
+                        "child-session",
+                        "gpt-child",
+                        forked_from="parent-session",
+                    ),
+                    self._meta("2026-12-29T02:00:00Z", "parent-session", "gpt-parent"),
+                    self._event("2026-12-29T01:00:00Z", 100, 100),
+                    self._event("2026-12-29T02:10:00Z", 400, 300),
+                    self._event("2026-12-29T02:20:00Z", 500, 100),
+                ],
+            )
+            rows, stats = codex.collect(root / ".codex", ZoneInfo("UTC"))
+            self.assertEqual(len(rows), 5)
+            self.assertEqual(sum(row["total_tokens"] for row in rows), 700)
+            self.assertEqual(stats["replayed_events"], 1)
+            by_session = {}
+            for row in rows:
+                by_session[row["session"]] = by_session.get(row["session"], 0) + row["total_tokens"]
+            self.assertEqual(
+                by_session,
+                {pseudonym("parent-session"): 300, pseudonym("child-session"): 400},
+            )
+            by_model = {}
+            for row in rows:
+                by_model[row["model"]] = by_model.get(row["model"], 0) + row["total_tokens"]
+            self.assertEqual(by_model, {"gpt-parent": 300, "gpt-child": 400})
+
+    def test_orphan_forked_child_is_skipped(self):
+        from zoneinfo import ZoneInfo
+        from token_galaxy import codex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "rollout-child.jsonl",
+                [
+                    self._meta(
+                        "2026-12-29T02:00:00Z",
+                        "child-session",
+                        "gpt-child",
+                        forked_from="missing-parent",
+                    ),
+                    self._meta("2026-12-29T02:00:00Z", "missing-parent", "gpt-parent"),
+                    self._event("2026-12-29T02:10:00Z", 400, 300),
+                    self._event("2026-12-29T02:20:00Z", 500, 100),
+                ],
+            )
+            rows, _stats = codex.collect(root / ".codex", ZoneInfo("UTC"))
+            self.assertEqual(rows, [])
+
+    def test_same_session_split_across_two_files_counts_both(self):
+        from zoneinfo import ZoneInfo
+        from token_galaxy import codex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "rollout-split-1.jsonl",
+                [
+                    self._meta("2026-12-29T00:00:00Z", "split-session", "gpt-split"),
+                    self._event("2026-12-29T01:00:00Z", 100, 100),
+                    self._event("2026-12-29T01:10:00Z", 200, 100),
+                ],
+            )
+            self._write(
+                root,
+                "rollout-split-2.jsonl",
+                [
+                    self._meta("2026-12-29T02:00:00Z", "split-session", "gpt-split"),
+                    self._event("2026-12-29T02:10:00Z", 300, 100),
+                    self._event("2026-12-29T02:20:00Z", 400, 100),
+                ],
+            )
+            rows, _stats = codex.collect(root / ".codex", ZoneInfo("UTC"))
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(sum(row["total_tokens"] for row in rows), 400)
+
+    def test_self_forked_file_does_not_drop_other_file_same_session(self):
+        from zoneinfo import ZoneInfo
+        from token_galaxy import codex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write(
+                root,
+                "rollout-good.jsonl",
+                [
+                    self._meta("2026-12-29T00:00:00Z", "shared-session", "gpt-good"),
+                    self._event("2026-12-29T01:00:00Z", 100, 100),
+                ],
+            )
+            self._write(
+                root,
+                "rollout-bad.jsonl",
+                [
+                    self._meta(
+                        "2026-12-29T02:00:00Z",
+                        "shared-session",
+                        "gpt-bad",
+                        forked_from="shared-session",
+                    ),
+                    self._event("2026-12-29T02:10:00Z", 200, 100),
+                ],
+            )
+            rows, _stats = codex.collect(root / ".codex", ZoneInfo("UTC"))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(sum(row["total_tokens"] for row in rows), 100)
+
+
+class OpenCodeTempCleanupTests(unittest.TestCase):
+    def _make_db(self, path: Path, rows: int = 8000, pad: int = 1500) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(path)
+        con.execute(
+            "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT,"
+            " time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
+        blob = "x" * pad
+        con.executemany(
+            "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    f"m{i}",
+                    f"s{i % 20}",
+                    1775347200000 + i,
+                    1775347200000 + i,
+                    json.dumps(
+                        {
+                            "role": "assistant",
+                            "modelID": "glm-5",
+                            "providerID": "openai",
+                            "time": {"created": 1775347200000 + i},
+                            "tokens": {"input": 1, "output": 1},
+                            "pad": blob,
+                        }
+                    ),
+                )
+                for i in range(rows)
+            ],
+        )
+        con.commit()
+        con.close()
+
+    def _spawn(self, home: Path, tmpdir: Path, root: Path) -> subprocess.Popen[str]:
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(root / "fakehome"),
+            "TMPDIR": str(tmpdir),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(ROOT),
+            "LC_ALL": "C.UTF-8",
+        }
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from zoneinfo import ZoneInfo\n"
+            "from token_galaxy import opencode\n"
+            "rows, stats = opencode.collect(Path(sys.argv[1]), ZoneInfo('UTC'))\n"
+            "print(len(rows), stats['files_found'])\n"
+        )
+        return subprocess.Popen(
+            [sys.executable, "-c", code, str(home)],
+            env=env,
+            cwd=str(root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def _wait_for_marker(self, proc: subprocess.Popen[str], tmpdir: Path) -> bool:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                return False
+            for entry in tmpdir.iterdir():
+                if entry.name.startswith("opencode-db-") and entry.is_dir():
+                    marker = entry / ".token-galaxy-opencode-copy"
+                    if marker.is_file():
+                        return True
+            time.sleep(0.001)
+        return False
+
+    def _copy_dirs(self, tmpdir: Path) -> list[Path]:
+        return sorted(p for p in tmpdir.iterdir() if p.name.startswith("opencode-db-"))
+
+    def test_sigterm_and_sighup_remove_temp_copy(self) -> None:
+        for name, signum in (("SIGTERM", signal.SIGTERM), ("SIGHUP", signal.SIGHUP)):
+            with self.subTest(signal=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    home = root / "home"
+                    tmpdir = root / "tmp"
+                    tmpdir.mkdir()
+                    self._make_db(home / "opencode.db")
+                    before = sorted(
+                        (p.name, p.stat().st_size, p.read_bytes()[:64])
+                        for p in (home / "opencode.db",)
+                    )
+                    proc = self._spawn(home, tmpdir, root)
+                    try:
+                        saw = self._wait_for_marker(proc, tmpdir)
+                        self.assertTrue(saw, f"{name}: temporary copy was not observed")
+                        if proc.poll() is None:
+                            proc.send_signal(signum)
+                        proc.communicate(timeout=20)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.communicate()
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(self._copy_dirs(tmpdir), [], f"{name}: leftover copy")
+                    after = sorted(
+                        (p.name, p.stat().st_size, p.read_bytes()[:64])
+                        for p in (home / "opencode.db",)
+                    )
+                    self.assertEqual(after, before)
+
+    def test_sigkill_leftover_is_removed_by_next_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            tmpdir = root / "tmp"
+            tmpdir.mkdir()
+            self._make_db(home / "opencode.db")
+            proc = self._spawn(home, tmpdir, root)
+            try:
+                saw = self._wait_for_marker(proc, tmpdir)
+                self.assertTrue(saw)
+                if proc.poll() is None:
+                    proc.send_signal(signal.SIGKILL)
+                proc.communicate(timeout=20)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+            self.assertNotEqual(proc.returncode, 0)
+            leftovers = self._copy_dirs(tmpdir)
+            self.assertGreaterEqual(len(leftovers), 1)
+
+            # The next run cleans the stale marked copy and then reads normally.
+            second = self._spawn(home, tmpdir, root)
+            try:
+                out, err = second.communicate(timeout=60)
+            finally:
+                if second.poll() is None:
+                    second.kill()
+                    second.communicate()
+            self.assertEqual(second.returncode, 0, err)
+            self.assertEqual(out.strip(), "8000 1")
+            self.assertEqual(self._copy_dirs(tmpdir), [])
+
+    def test_stale_cleanup_only_removes_marked_dead_owned_dirs(self) -> None:
+        from token_galaxy import opencode
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            decoy = tmpdir / "opencode-db-decoy"
+            decoy.mkdir()
+            (decoy / "opencode.db").write_bytes(b"decoy")
+            with tempfile.TemporaryDirectory() as other_tmp:
+                unrelated = Path(other_tmp) / "opencode-db-unrelated"
+                unrelated.mkdir()
+                (unrelated / "opencode.db").write_bytes(b"other")
+                alive = tmpdir / "opencode-db-alive"
+                alive.mkdir()
+                (alive / opencode.COPY_MARKER).write_text(
+                    f"{opencode.COPY_MARKER_PREFIX}\npid={os.getpid()}\nuid={opencode._current_uid()}\n",
+                    encoding="utf-8",
+                )
+                dead = tmpdir / "opencode-db-dead"
+                dead.mkdir()
+                dead_proc = subprocess.Popen([sys.executable, "-c", "pass"])
+                dead_proc.wait()
+                (dead / opencode.COPY_MARKER).write_text(
+                    f"{opencode.COPY_MARKER_PREFIX}\npid={dead_proc.pid}\nuid={opencode._current_uid()}\n",
+                    encoding="utf-8",
+                )
+                with mock.patch.object(opencode.tempfile, "gettempdir", return_value=str(tmpdir)):
+                    opencode._cleanup_stale_copy_dirs()
+                self.assertTrue(decoy.exists())
+                self.assertTrue((decoy / "opencode.db").exists())
+                self.assertTrue(alive.exists())
+                self.assertFalse(dead.exists())
+                self.assertTrue(unrelated.exists())
 
 
 if __name__ == "__main__":
