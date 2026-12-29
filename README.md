@@ -106,7 +106,9 @@ never include the version.
   `.jsonl.zstd` logs.
 - **Antigravity (`agy`)**: `brain/*/.system_generated/logs/transcript.jsonl`
   (falling back to `transcript_full.jsonl` when `transcript.jsonl` is absent)
-  under `$AGY_HOME` (default `~/.gemini/antigravity-cli`).
+  under `$AGY_HOME` (default `~/.gemini/antigravity-cli`). When `model` is
+  omitted in older transcripts or checkpoint steps, the collector recovers it
+  read-only from `$AGY_HOME/conversations/<id>.db`.
 
 Two optional flags add exported data:
 

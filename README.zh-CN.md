@@ -87,7 +87,8 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
   `.jsonl.zstd`。
 - **Antigravity（`agy`）**：`$AGY_HOME`（默认 `~/.gemini/antigravity-cli`）下的
   `brain/*/.system_generated/logs/transcript.jsonl`（缺失时回退到
-  `transcript_full.jsonl`）。
+  `transcript_full.jsonl`）。旧版日志或 checkpoint 步骤缺少 `model` 时，会以只读方式
+  从 `$AGY_HOME/conversations/<id>.db` 补全。
 
 两个可选参数用于读取导出文件：
 

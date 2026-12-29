@@ -681,6 +681,206 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(stats["files_found"], 0)
 
+    def test_agy_recovers_missing_model_from_conversation_db(self) -> None:
+        import sqlite3
+        from zoneinfo import ZoneInfo
+        from token_galaxy import agy as agy_mod
+
+        def enc_varint(val: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = val & 0x7F
+                val >>= 7
+                if val:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def pb_varint(field: int, val: int) -> bytes:
+            return enc_varint((field << 3) | 0) + enc_varint(val)
+
+        def pb_bytes(field: int, payload: bytes) -> bytes:
+            return enc_varint((field << 3) | 2) + enc_varint(len(payload)) + payload
+
+        def pb_str(field: int, text: str) -> bytes:
+            return pb_bytes(field, text.encode("utf-8"))
+
+        def make_gen_meta(
+            exec_id: str,
+            enum_id: int,
+            f19: str | None = None,
+            f21: str | None = None,
+        ) -> bytes:
+            inner = pb_varint(3, enum_id)
+            if f19 is not None:
+                inner += pb_str(19, f19)
+            if f21 is not None:
+                inner += pb_str(21, f21)
+            return pb_str(4, exec_id) + pb_bytes(1, inner)
+
+        def make_step_meta(exec_id: str | None, enum_id: int | None) -> bytes:
+            data = b""
+            if enum_id is not None:
+                data += pb_varint(11, enum_id)
+            if exec_id is not None:
+                data += pb_str(12, exec_id)
+            return data
+
+        agy_home = self.root / "agy-db-test"
+        convs_dir = agy_home / "conversations"
+        convs_dir.mkdir(parents=True)
+
+        # Main conversation testing all resolution paths.
+        conv_id = "conv-recover-1"
+        logs_dir = agy_home / "brain" / conv_id / ".system_generated" / "logs"
+        write_lines(
+            logs_dir / "transcript.jsonl",
+            [
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:00:00Z",
+                    "input_tokens": 100,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 10,
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:01:00Z",
+                    "input_tokens": 200,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 20,
+                },
+                {
+                    "step_index": 3,
+                    "source": "SYSTEM",
+                    "type": "CHECKPOINT",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:02:00Z",
+                    "input_tokens": 300,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 30,
+                },
+                {
+                    "step_index": 4,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:03:00Z",
+                    "input_tokens": 400,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 40,
+                },
+                {
+                    "step_index": 5,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:04:00Z",
+                    "input_tokens": 500,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 50,
+                },
+                {
+                    "step_index": 6,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-10T10:05:00Z",
+                    "model": "gemini-4-neon-high",
+                    "input_tokens": 600,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 60,
+                },
+            ],
+        )
+        db_path = convs_dir / f"{conv_id}.db"
+        con = sqlite3.connect(db_path)
+        con.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+        con.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)")
+        con.executemany(
+            "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)",
+            [
+                (0, make_gen_meta("exec-1", 1417, "gemini-4-argon", "Gemini 4 Argon (High)")),
+                (1, make_gen_meta("exec-2", 1318, "gemini-3.8-flash", None)),
+                (2, make_gen_meta("exec-3", 1417, None, "Gemini 4 Argon (High)")),
+                (3, make_gen_meta("exec-4", 1667, "gemini-pro-orchestrator", "Orchestrator (Carbon)")),
+                (4, make_gen_meta("exec-6", 1532, "gemini-4-other", "Gemini 4 Other (Low)")),
+            ],
+        )
+        con.executemany(
+            "INSERT INTO steps (idx, metadata) VALUES (?, ?)",
+            [
+                (1, make_step_meta("exec-1", 1417)),
+                (2, make_step_meta("exec-2", 1318)),
+                (3, make_step_meta("exec-3", 1417)),
+                (4, make_step_meta("exec-4", 1667)),
+                # Step 5 has unmatched exec_id -> falls back to enum_id 1318.
+                (5, make_step_meta("exec-missing", 1318)),
+                # Step 6 already has explicit model in transcript.jsonl -> must NOT overwrite.
+                (6, make_step_meta("exec-6", 1532)),
+            ],
+        )
+        con.commit()
+        con.close()
+
+        # Symlinked DB must be ignored.
+        sym_conv = "conv-sym-db"
+        write_lines(
+            agy_home / "brain" / sym_conv / ".system_generated" / "logs" / "transcript.jsonl",
+            [
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-11T10:00:00Z",
+                    "input_tokens": 10,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 1,
+                }
+            ],
+        )
+        (convs_dir / f"{sym_conv}.db").symlink_to(db_path)
+
+        # Corrupt DB must fail gracefully without dropping usage rows.
+        bad_conv = "conv-bad-db"
+        write_lines(
+            agy_home / "brain" / bad_conv / ".system_generated" / "logs" / "transcript.jsonl",
+            [
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-10-12T10:00:00Z",
+                    "input_tokens": 20,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 2,
+                }
+            ],
+        )
+        (convs_dir / f"{bad_conv}.db").write_bytes(b"not a sqlite database")
+
+        rows, stats = agy_mod.collect([agy_home / "brain"], ZoneInfo("UTC"))
+        by_date_tokens = {(r["date"], r["total_tokens"]): (r["model"], r["provider"]) for r in rows}
+        self.assertEqual(by_date_tokens[("2026-10-10", 110)], ("gemini-4-argon-high", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-10", 220)], ("gemini-3.8-flash", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-10", 330)], ("gemini-4-argon-high", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-10", 440)], ("gemini-pro-orchestrator", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-10", 550)], ("gemini-3.8-flash", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-10", 660)], ("gemini-4-neon-high", "google"))
+        self.assertEqual(by_date_tokens[("2026-10-11", 11)], ("unknown", "unknown"))
+        self.assertEqual(by_date_tokens[("2026-10-12", 22)], ("unknown", "unknown"))
+        self.assertEqual(stats["missing_model_events"], 2)
+
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
         out = self.root / "page.html"
