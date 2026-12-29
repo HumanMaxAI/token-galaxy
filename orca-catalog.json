@@ -1,0 +1,71 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-catalog.v2.schema.json",
+  "catalogVersion": 2,
+  "name": "Token Galaxy",
+  "owner": "HumanMaxAI",
+  "plugins": [
+    {
+      "id": "humanmaxai.token-galaxy",
+      "ownerId": 322098749,
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/HumanMaxAI/token-galaxy.git",
+        "ref": "v0.6.0",
+        "path": "orca-token-galaxy"
+      },
+      "description": "See which AI models you used, and how much, over time. Reads daily token totals from local Claude Code, Codex and DeepSeek Harness records.",
+      "categories": [
+        "panels",
+        "analytics"
+      ],
+      "releases": [
+        {
+          "version": "0.6.0",
+          "commit": "512c73c468d67dacbbab048f143bbc958a749494",
+          "contentHash": "29de6a83b829e79cd8e3082c7df4de4b0216a0288aadf4710b815672b5de0e93",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.325",
+          "name": "Token Galaxy",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Token Galaxy"
+            }
+          ],
+          "capabilities": [
+            "storage:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/HumanMaxAI/token-galaxy",
+          "updatedAt": "2026-12-29",
+          "changelog": "Reads local Claude Code, Codex and DeepSeek Harness token totals automatically, with a new Local usage card. Imported data from 0.5.0 stays. Now runs plugin code on your computer, so Orca shows Full access.",
+          "images": {
+            "cover": {
+              "path": "assets/orca/cover.png",
+              "alt": "Token Galaxy cover: a year of AI model usage as flowing colored bands, with demo data",
+              "sha256": "19505b3bbb981e63e8815f320914af161ca5f7fd42624979217d78e4810314fd",
+              "width": 1600,
+              "height": 1000
+            },
+            "screenshots": [
+              {
+                "path": "assets/orca/galaxy.png",
+                "alt": "The Galaxy view showing token usage per model by month, with demo data",
+                "sha256": "42c5ef3dfb728d65e054da2edabd64952ddb653fceaa8c77fd06a5a825958ff1",
+                "width": 2800,
+                "height": 1210
+              },
+              {
+                "path": "assets/orca/insights.png",
+                "alt": "The Insights view with charts about model usage, with demo data",
+                "sha256": "a99180d226b023a68f6965b03d92bc39f45fa3a6f286e0b9fef6818fdfb53361",
+                "width": 2800,
+                "height": 1500
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
