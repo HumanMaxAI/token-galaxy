@@ -8,7 +8,7 @@ from pathlib import Path
 import zipfile
 from zoneinfo import ZoneInfo
 
-from . import claude, codex, cursor, deepseek_harness, deepseek_platform
+from . import agy, claude, codex, cursor, deepseek_harness, deepseek_platform, gemini_cli
 from .dataset import build_dataset, build_insights, build_source, source_total
 from .diagnostics import unreadable_files_warning, unreadable_lines_warning
 
@@ -118,6 +118,16 @@ def _claude_roots() -> list[Path]:
     return sorted({home / "projects" for home in homes})
 
 
+def _agy_roots() -> list[Path]:
+    home = Path(os.environ.get("AGY_HOME", "~/.gemini/antigravity-cli")).expanduser()
+    return [home / "brain"]
+
+
+def _gemini_cli_roots() -> list[Path]:
+    home = Path(os.environ.get("GEMINI_CLI_HOME", "~/.gemini")).expanduser()
+    return [home / "tmp"]
+
+
 def _validated_export_paths(paths: list[Path]) -> list[Path]:
     checked: list[Path] = []
     for path in paths:
@@ -151,6 +161,8 @@ def collect_all(
         "Claude Code ($CLAUDE_CONFIG_DIR or ~/.claude projects)",
         "Codex ($CODEX_HOME or ~/.codex sessions and archived_sessions)",
         "DeepSeek Harness (~/.dsh sessions)",
+        "Antigravity ($AGY_HOME or ~/.gemini/antigravity-cli brain and conversations)",
+        "Gemini CLI ($GEMINI_CLI_HOME or ~/.gemini tmp/*/chats)",
     ]
 
     # Claude Code
@@ -348,6 +360,70 @@ def collect_all(
 
     elif dsh_info:
         sources.append(build_source("deepseek", timezone_name, dsh_daily))
+
+    # Antigravity CLI (local records)
+    agy_rows, agy_stats = agy.collect(_agy_roots(), tz, include_sessions=False)
+    for warning in (
+        unreadable_lines_warning(
+            "Antigravity", int(agy_stats.get("invalid_lines", 0)), "invalid JSON"
+        ),
+        unreadable_files_warning(
+            "Antigravity", int(agy_stats.get("unreadable_files", 0))
+        ),
+    ):
+        if warning:
+            warnings.append(warning)
+    agy_daily = _script_daily(agy_rows)
+    agy_info = _range_and_total(agy_daily)
+    if agy_info:
+        start, end, total = agy_info
+        statuses.append(SourceStatus("Antigravity", True, start, end, total))
+        sources.append(build_source("agy", timezone_name, agy_daily))
+        active_hours.update(
+            row["_hour"] for row in agy_rows if isinstance(row.get("_hour"), str)
+        )
+        tool = _tool_entry(
+            "Antigravity", agy_rows, "input_tokens", "cached_input_tokens", "output_tokens"
+        )
+        if tool:
+            tools.append(tool)
+    else:
+        statuses.append(SourceStatus("Antigravity", False))
+
+    # Gemini CLI (local records)
+    gemini_rows, gemini_stats = gemini_cli.collect(
+        _gemini_cli_roots(), tz, include_sessions=False
+    )
+    for warning in (
+        unreadable_lines_warning(
+            "Gemini CLI", int(gemini_stats.get("invalid_lines", 0)), "invalid JSON"
+        ),
+        unreadable_files_warning(
+            "Gemini CLI", int(gemini_stats.get("unreadable_files", 0))
+        ),
+    ):
+        if warning:
+            warnings.append(warning)
+    gemini_daily = _script_daily(gemini_rows)
+    gemini_info = _range_and_total(gemini_daily)
+    if gemini_info:
+        start, end, total = gemini_info
+        statuses.append(SourceStatus("Gemini CLI", True, start, end, total))
+        sources.append(build_source("gemini-cli", timezone_name, gemini_daily))
+        active_hours.update(
+            row["_hour"] for row in gemini_rows if isinstance(row.get("_hour"), str)
+        )
+        tool = _tool_entry(
+            "Gemini CLI",
+            gemini_rows,
+            "input_tokens",
+            "cached_input_tokens",
+            "output_tokens",
+        )
+        if tool:
+            tools.append(tool)
+    else:
+        statuses.append(SourceStatus("Gemini CLI", False))
 
     # Cursor CSV exports (explicit flag only).
     if cursor_files:

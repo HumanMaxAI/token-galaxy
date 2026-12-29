@@ -19,8 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="token-galaxy",
         description=(
             "Generate one offline HTML page (Galaxy and Insights) from local Claude Code, "
-            "Codex and DeepSeek Harness usage records plus optional Cursor CSV or DeepSeek "
-            "platform exports. No network requests are made."
+            "Codex, DeepSeek Harness, Antigravity (agy) and Gemini CLI usage records plus "
+            "optional Cursor CSV or DeepSeek platform exports. No network requests are made."
         ),
     )
     parser.add_argument(

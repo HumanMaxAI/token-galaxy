@@ -20,12 +20,13 @@ import {
   spansCalendarYears
 } from '../render/format'
 
-export type LabKey = 'DeepSeek' | 'Anthropic' | 'OpenAI' | 'xAI' | 'Cursor' | 'Other'
+export type LabKey = 'DeepSeek' | 'Anthropic' | 'OpenAI' | 'Google' | 'xAI' | 'Cursor' | 'Other'
 
 export const LAB_ORDER: readonly LabKey[] = [
   'DeepSeek',
   'Anthropic',
   'OpenAI',
+  'Google',
   'xAI',
   'Cursor',
   'Other'
@@ -36,6 +37,7 @@ export const LAB_COLORS: Readonly<Record<LabKey, string>> = {
   DeepSeek: '#00a888',
   Anthropic: '#e76624',
   OpenAI: '#338ced',
+  Google: '#45b8c9',
   xAI: '#d28e05',
   Cursor: '#9887ef',
   Other: '#7d8190'
@@ -49,6 +51,7 @@ export const HALF_LIFE_VENDOR_ORDER: readonly HalfLifeVendorKey[] = [
   'DeepSeek',
   'Anthropic',
   'OpenAI',
+  'Google',
   'Z.ai',
   'xAI',
   'Cursor',
@@ -410,6 +413,7 @@ export function labForModel(model: string): LabKey {
   const value = model.trim().toLowerCase()
   if (/^claude/.test(value)) return 'Anthropic'
   if (/^(gpt|codex)/.test(value)) return 'OpenAI'
+  if (/^gemini/.test(value)) return 'Google'
   if (/^deepseek/.test(value)) return 'DeepSeek'
   if (/^grok/.test(value)) return 'xAI'
   if (/^(cursor|composer|github_bugbot)/.test(value)) return 'Cursor'
