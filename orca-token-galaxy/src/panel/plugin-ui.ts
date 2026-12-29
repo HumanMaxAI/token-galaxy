@@ -93,6 +93,7 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     ['', 'Select…'],
     ['codex', 'Codex'],
     ['claude-code', 'Claude Code'],
+    ['opencode', 'OpenCode'],
     ['agy', 'Antigravity'],
     ['gemini-cli', 'Gemini CLI'],
     ['other', 'Other…']

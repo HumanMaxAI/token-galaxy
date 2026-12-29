@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness、Antigravity（`agy`）、
+Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness、OpenCode、Antigravity（`agy`）、
 Gemini CLI 和 Cursor 的 token 用量，生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
 
 ![Token Galaxy 独立页面的 Galaxy 视图](docs/screenshot.png)
@@ -85,6 +85,11 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
   `archived_sessions`，包括 `.jsonl` 和 `.jsonl.zst`。
 - **DeepSeek Harness**：`~/.dsh` 下的 `sessions`，包括 `.jsonl` 和
   `.jsonl.zstd`。
+- **OpenCode**：`$XDG_DATA_HOME/opencode`（默认 `~/.local/share/opencode`）下只读的
+  `opencode.db` 和各渠道的 `opencode-*.db`、`$OPENCODE_DB` 指定的数据库，以及改用
+  SQLite 之前的 `storage/message/**/*.json`。v1 和 v2 的消息表都会读取；分叉会话、
+  v2 导入和复制的数据库里重复的调用只计一次。生成会话标题的调用不计入，因为
+  OpenCode 没有记录它用的模型。
 - **Antigravity（`agy`）**：`$AGY_HOME`（默认 `~/.gemini/antigravity-cli`）下的
   `brain/*/.system_generated/logs/transcript.jsonl`（缺失时回退到
   `transcript_full.jsonl`）以及只读的 `conversations/*.db`。直接读取
@@ -99,7 +104,8 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
 - `--cursor FILE...` 读取 Cursor 面板导出的用量 CSV。
 - `--deepseek-export PATH...` 读取 DeepSeek 平台的 `usage_data_*.zip` 或解压
   文件夹，并按 `scripts/deepseek_platform.py` 的同一规则与本地 DeepSeek
-  Harness 记录及 Claude Code 里的 DeepSeek 行合并。
+  Harness 记录及 Claude Code 里的 DeepSeek 行合并。OpenCode 直连 DeepSeek 的调用
+  按 Claude Code 的行同样处理，不会重复计数。
 
 其他参数：
 
@@ -175,8 +181,8 @@ python3 scripts/claude_usage.py --out claude_usage.json
 然后在面板里导入 `claude_usage.json`。`scripts/` 里的其他采集脚本也能生成可
 导入的 JSON：Codex 用 `python3 scripts/codex_usage.py --out codex_usage_export`
 （导入 `codex_usage_export/codex_usage.json`），DeepSeek Harness 用 `python3
-scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），Antigravity
-（`agy`）用 `python3 scripts/agy_usage.py --out agy_usage.json`，Gemini CLI 用
+scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），OpenCode 用
+`python3 scripts/opencode_usage.py --out opencode_usage.json`，Antigravity（`agy`）用 `python3 scripts/agy_usage.py --out agy_usage.json`，Gemini CLI 用
 `python3 scripts/gemini_usage.py --out gemini_cli_usage.json`，Cursor 用
 `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
 cursor_usage.json`。运行这些脚本需要 Python 3.11 或更高版本。

@@ -2,9 +2,9 @@
 
 [简体中文](README.zh-CN.md)
 
-Token Galaxy turns local Claude Code, Codex, DeepSeek Harness, Antigravity
-(`agy`), Gemini CLI and Cursor token usage into one self-contained offline HTML
-page with **Galaxy** and **Insights** views.
+Token Galaxy turns local Claude Code, Codex, DeepSeek Harness, OpenCode,
+Antigravity (`agy`), Gemini CLI and Cursor token usage into one self-contained
+offline HTML page with **Galaxy** and **Insights** views.
 
 ![Token Galaxy standalone page showing the Galaxy view](docs/screenshot.png)
 
@@ -104,6 +104,12 @@ never include the version.
   `~/.codex`), including `.jsonl` and `.jsonl.zst` logs.
 - **DeepSeek Harness**: `sessions` under `~/.dsh`, including `.jsonl` and
   `.jsonl.zstd` logs.
+- **OpenCode**: read-only `opencode.db` and per-channel `opencode-*.db` under
+  `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`), the database
+  named by `$OPENCODE_DB`, and `storage/message/**/*.json` from versions before
+  SQLite. Both the v1 and v2 message tables are read; calls repeated by forked
+  sessions, the v2 import or copied databases are counted once. Session title
+  calls are not included because OpenCode does not record their model.
 - **Antigravity (`agy`)**: `brain/*/.system_generated/logs/transcript.jsonl`
   (falling back to `transcript_full.jsonl` when `transcript.jsonl` is absent)
   and read-only `conversations/*.db` under `$AGY_HOME` (default
@@ -120,7 +126,8 @@ Two optional flags add exported data:
 - `--deepseek-export PATH...` reads DeepSeek platform `usage_data_*.zip` files
   or unpacked folders, merged with local DeepSeek Harness records and Claude
   Code DeepSeek rows using the same rules as
-  `scripts/deepseek_platform.py`.
+  `scripts/deepseek_platform.py`. Calls OpenCode made directly to DeepSeek are
+  treated like the Claude Code rows, so they are not counted twice.
 
 Other options:
 
@@ -217,6 +224,7 @@ Then import `claude_usage.json` in the panel. The other collectors in
 scripts/codex_usage.py --out codex_usage_export` (import
 `codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
 scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`),
+OpenCode with `python3 scripts/opencode_usage.py --out opencode_usage.json`,
 Antigravity (`agy`) with `python3 scripts/agy_usage.py --out agy_usage.json`,
 Gemini CLI with `python3 scripts/gemini_usage.py --out gemini_cli_usage.json`,
 and Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv

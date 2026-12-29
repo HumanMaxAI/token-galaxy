@@ -8,7 +8,7 @@ from pathlib import Path
 import zipfile
 from zoneinfo import ZoneInfo
 
-from . import agy, claude, codex, cursor, deepseek_harness, deepseek_platform, gemini_cli
+from . import agy, claude, codex, cursor, deepseek_harness, deepseek_platform, gemini_cli, opencode
 from .dataset import build_dataset, build_insights, build_source, source_total
 from .diagnostics import unreadable_files_warning, unreadable_lines_warning
 
@@ -161,6 +161,7 @@ def collect_all(
         "Claude Code ($CLAUDE_CONFIG_DIR or ~/.claude projects)",
         "Codex ($CODEX_HOME or ~/.codex sessions and archived_sessions)",
         "DeepSeek Harness (~/.dsh sessions)",
+        "OpenCode ($XDG_DATA_HOME or ~/.local/share opencode databases)",
         "Antigravity ($AGY_HOME or ~/.gemini/antigravity-cli brain and conversations)",
         "Gemini CLI ($GEMINI_CLI_HOME or ~/.gemini tmp/*/chats)",
     ]
@@ -267,6 +268,41 @@ def collect_all(
     else:
         statuses.append(SourceStatus("DeepSeek Harness", False))
 
+    # OpenCode (local records)
+    opencode_rows, opencode_stats = opencode.collect(
+        opencode.data_home(), tz, include_sessions=False
+    )
+    for warning in (
+        unreadable_lines_warning(
+            "OpenCode", int(opencode_stats.get("invalid_lines", 0)), "invalid JSON"
+        ),
+        unreadable_files_warning(
+            "OpenCode", int(opencode_stats.get("unreadable_files", 0))
+        ),
+    ):
+        if warning:
+            warnings.append(warning)
+    opencode_daily = _script_daily(opencode_rows)
+    opencode_info = _range_and_total(opencode_daily)
+    if opencode_info:
+        start, end, total = opencode_info
+        statuses.append(SourceStatus("OpenCode", True, start, end, total))
+        sources.append(build_source("opencode", timezone_name, opencode_daily))
+        active_hours.update(
+            row["_hour"] for row in opencode_rows if isinstance(row.get("_hour"), str)
+        )
+        tool = _tool_entry(
+            "OpenCode", opencode_rows, "input_tokens", "cached_input_tokens", "output_tokens"
+        )
+        if tool:
+            tools.append(tool)
+    else:
+        statuses.append(SourceStatus("OpenCode", False))
+    # Calls OpenCode made directly to DeepSeek are also in the platform export.
+    opencode_deepseek = _script_daily(
+        [row for row in opencode_rows if row["provider"] == "deepseek"]
+    )
+
     # DeepSeek platform exports merge with the local harness records.
     if deepseek_exports:
         exports = _validated_export_paths(deepseek_exports)
@@ -329,7 +365,10 @@ def collect_all(
                 merged, _, _, _, _ = deepseek_platform.merge(
                     paid_rows,
                     [{k: row[k] for k in ("date", "model", "total_tokens")} for row in dsh_daily],
-                    [{k: row[k] for k in ("date", "model", "total_tokens")} for row in claude_daily],
+                    [
+                        {k: row[k] for k in ("date", "model", "total_tokens")}
+                        for row in claude_daily + opencode_deepseek
+                    ],
                 )
             except ValueError as error:
                 raise SourceInputError(str(error)) from error
