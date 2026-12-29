@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import html as html_std
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -274,6 +275,100 @@ def add_dsh(home: Path) -> None:
     write_lines(home / ".dsh" / "sessions" / "sub" / "a.jsonl", DSH_LINES)
 
 
+def opencode_tokens(
+    raw: int, output: int, reasoning: int = 0, read: int = 0, write: int = 0, total: int | None = None
+) -> dict:
+    tokens = {
+        "input": raw,
+        "output": output,
+        "reasoning": reasoning,
+        "cache": {"read": read, "write": write},
+    }
+    if total is not None:
+        tokens["total"] = total
+    return tokens
+
+
+def opencode_v1(created: int, model: str, tokens: dict, provider: str = "openai") -> dict:
+    return {
+        "role": "assistant",
+        "path": {"cwd": "/SECRET_OPENCODE_PATH"},
+        "modelID": model,
+        "providerID": provider,
+        "time": {"created": created, "completed": created + 5000},
+        "tokens": tokens,
+    }
+
+
+def opencode_v2(created: int, model: str, tokens: dict, provider: str = "openai") -> dict:
+    return {
+        "content": [{"type": "text", "text": "SECRET_OPENCODE_CONTENT"}],
+        "model": {"id": model, "providerID": provider, "variant": "default"},
+        "time": {"created": created, "completed": created + 5000},
+        "tokens": tokens,
+    }
+
+
+def write_opencode_db(
+    path: Path,
+    v1: list[tuple[str, int, dict | str]] = (),
+    v2: list[tuple[str, str, int, dict]] | None = None,
+) -> Path:
+    """v1 rows are (session, created, data); v2 rows are (session, type, created, data)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute(
+        "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER,"
+        " time_updated INTEGER, data TEXT)"
+    )
+    for index, (session, created, data) in enumerate(v1):
+        text = data if isinstance(data, str) else json.dumps(data)
+        con.execute(
+            "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+            (f"msg-secret-{index}", session, created, created, text),
+        )
+    if v2 is not None:
+        con.execute(
+            "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT,"
+            " seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
+        for index, (session, kind, created, data) in enumerate(v2):
+            con.execute(
+                "INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (f"msg-v2-secret-{index}", session, kind, index, created, created, json.dumps(data)),
+            )
+    con.commit()
+    con.close()
+    return path
+
+
+OPENCODE_DAY_1 = 1775383200000  # 2026-04-05T10:00:00Z
+OPENCODE_DAY_2 = OPENCODE_DAY_1 + 86_400_000
+
+
+def add_opencode(home: Path) -> Path:
+    # 100+60+20+30+10 = 220 on day 1 and 50+0+0+20 = 70 on day 2; total 290.
+    return write_opencode_db(
+        home / ".local" / "share" / "opencode" / "opencode.db",
+        [
+            ("ses-secret-1", OPENCODE_DAY_1 - 1, {"role": "user", "text": "SECRET_OPENCODE_PROMPT"}),
+            (
+                "ses-secret-1",
+                OPENCODE_DAY_1,
+                opencode_v1(
+                    OPENCODE_DAY_1, "gpt-6.1-sol", opencode_tokens(100, 30, 10, 60, 20, total=220)
+                ),
+            ),
+            (
+                "ses-secret-1",
+                OPENCODE_DAY_2,
+                opencode_v1(OPENCODE_DAY_2, "glm-5", opencode_tokens(50, 20, total=70)),
+            ),
+        ],
+    )
+
+
 def add_agy(home: Path, conv_id: str = "conv-secret-1", name: str = "transcript.jsonl") -> Path:
     path = (
         home
@@ -378,6 +473,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertIn("DeepSeek Harness: not found, skipped", result.stdout)
         self.assertIn("Antigravity: not found, skipped", result.stdout)
         self.assertIn("Gemini CLI: not found, skipped", result.stdout)
+        self.assertIn("OpenCode: not found, skipped", result.stdout)
         self.assertIn(
             "The file contains your real usage and costs. Check before sharing.",
             result.stdout,
@@ -427,7 +523,14 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(existing.read_text(encoding="utf-8"), "OLD")
-        for name in ("Claude Code", "Codex", "DeepSeek Harness", "Antigravity", "Gemini CLI"):
+        for name in (
+            "Claude Code",
+            "Codex",
+            "DeepSeek Harness",
+            "OpenCode",
+            "Antigravity",
+            "Gemini CLI",
+        ):
             self.assertIn(name, result.stdout)
         self.assertIn("searched", result.stderr)
         self.assertIn("Claude Code", result.stderr)
@@ -506,6 +609,7 @@ class StandaloneCliTests(unittest.TestCase):
         add_claude(self.home)
         add_codex(self.home)
         add_dsh(self.home)
+        add_opencode(self.home)
         add_agy(self.home)
         add_gemini_cli(self.home)
         cursor_csv = self.root / "cursor.csv"
@@ -536,6 +640,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Claude Code: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Codex: 2026-04-05..2026-04-06, total 240 tokens", result.stdout)
+        self.assertIn("OpenCode: 2026-04-05..2026-04-06, total 290 tokens", result.stdout)
         self.assertIn("Antigravity: 2026-04-05..2026-04-06, total 410 tokens", result.stdout)
         self.assertIn("Gemini CLI: 2026-04-05..2026-04-06, total 380 tokens", result.stdout)
         self.assertIn("DeepSeek platform: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
@@ -552,6 +657,7 @@ class StandaloneCliTests(unittest.TestCase):
                 "claude-code": 400,
                 "codex": 240,
                 "deepseek": 400,
+                "opencode": 290,
                 "agy": 410,
                 "gemini-cli": 380,
                 "cursor": 2500,
@@ -561,7 +667,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(insights["spend"], [{"month": "2026-04", "usd": 3.75, "tokens": 400}])
         self.assertEqual(
             [tool["agent"] for tool in insights["tools"]],
-            ["Claude Code", "Codex", "DeepSeek Harness", "Antigravity", "Gemini CLI"],
+            ["Claude Code", "Codex", "DeepSeek Harness", "OpenCode", "Antigravity", "Gemini CLI"],
         )
         self.assertEqual(
             insights["tools"][0],
@@ -569,10 +675,14 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertEqual(
             insights["tools"][3],
-            {"agent": "Antigravity", "input": 350, "cached": 110, "output": 60, "calls": 3},
+            {"agent": "OpenCode", "input": 230, "cached": 60, "output": 60, "calls": 2},
         )
         self.assertEqual(
             insights["tools"][4],
+            {"agent": "Antigravity", "input": 350, "cached": 110, "output": 60, "calls": 3},
+        )
+        self.assertEqual(
+            insights["tools"][5],
             {"agent": "Gemini CLI", "input": 300, "cached": 140, "output": 80, "calls": 2},
         )
         self.assertGreater(sum(sum(row) for row in insights["hours"]), 0)
@@ -1258,6 +1368,157 @@ class StandaloneCliTests(unittest.TestCase):
             },
         )
         self.assertEqual(stats["missing_model_events"], 0)
+
+    def test_opencode_counts_each_call_once_across_formats_and_forks(self) -> None:
+        from zoneinfo import ZoneInfo
+        from token_galaxy import opencode
+
+        home = self.root / "opencode"
+        t = OPENCODE_DAY_1
+        first = opencode_v1(t, "gpt-6.1-sol", opencode_tokens(100, 30, 10, total=140))
+        # Earlier v1 releases stored output with reasoning already included.
+        inclusive = opencode_v1(t + 1, "gpt-5.5", opencode_tokens(100, 30, 10, total=130))
+        no_total = opencode_v1(t + 2, "vendor/kimi-k3", opencode_tokens(100, 30, 10), "my-secret-relay")
+        write_opencode_db(
+            home / "opencode.db",
+            v1=[
+                ("ses-1", t, first),
+                ("ses-1", t + 1, inclusive),
+                ("ses-fork", t, first),  # A fork copies the call under a new message ID.
+                ("ses-1", t + 3, opencode_v1(t + 3, "gpt-5.5", opencode_tokens(0, 0))),
+            ],
+            v2=[
+                # The v1 import drops the total; the original record must win.
+                ("ses-1", "assistant", t, opencode_v2(t, "gpt-6.1-sol", opencode_tokens(100, 30, 10))),
+                ("ses-1", "assistant", t + 1, opencode_v2(t + 1, "gpt-5.5", opencode_tokens(100, 30, 10))),
+                ("ses-2", "assistant", t + 4, opencode_v2(t + 4, "glm-5", opencode_tokens(10, 5, 2, 7, 1))),
+                ("ses-2", "compaction", t + 5, opencode_v2(t + 5, "glm-5", opencode_tokens(20, 5))),
+                ("ses-2", "user", t + 6, {"text": "SECRET_OPENCODE_PROMPT"}),
+            ],
+        )
+        write_opencode_db(
+            home / "opencode-dev.db",
+            v1=[("ses-1", t, first), ("ses-3", t + 7, opencode_v1(t + 7, "glm-5", opencode_tokens(3, 1)))],
+        )
+        for name, data in (("msg_1", inclusive), ("msg_2", no_total)):
+            path = home / "storage" / "message" / "ses-1" / f"{name}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+        before = sorted(p.name for p in home.iterdir())
+        rows, stats = opencode.collect(home, ZoneInfo("UTC"))
+        self.assertEqual(sorted(p.name for p in home.iterdir()), before)
+        self.assertEqual(
+            [(r["model"], r["output_tokens"], r["total_tokens"]) for r in rows],
+            [
+                ("gpt-6.1-sol", 40, 140),
+                ("gpt-5.5", 30, 130),
+                ("glm-5", 1, 4),
+                ("kimi-k3", 30, 130),
+                ("glm-5", 7, 25),
+                ("glm-5", 5, 25),
+            ],
+        )
+        self.assertEqual(rows[3]["provider"], "other")
+        self.assertEqual(stats["files_found"], 4)
+        self.assertEqual(stats["duplicate_events"], 5)
+        self.assertEqual(stats["invalid_lines"], 0)
+
+    def test_opencode_paths_privacy_warnings_and_script(self) -> None:
+        data = self.root / "xdg" / "opencode"
+        t = OPENCODE_DAY_1
+        write_opencode_db(
+            data / "opencode.db",
+            [
+                ("ses-secret-1", t, opencode_v1(t, "glm-5", opencode_tokens(100, 20), "secret-relay")),
+                ("ses-secret-1", t + 1, "not json at all"),
+            ],
+        )
+        (data / "opencode-broken.db").write_text("not a database", encoding="utf-8")
+        write_opencode_db(
+            data / "custom.sqlite",
+            [("ses-secret-2", t + 2, opencode_v1(t + 2, "glm-5", opencode_tokens(7, 3)))],
+        )
+        env = {"XDG_DATA_HOME": str(self.root / "xdg"), "OPENCODE_DB": "custom.sqlite"}
+        out = self.root / "opencode.html"
+        result = run_cli(
+            self.home, ["--out", str(out), "--no-open", "--timezone", "UTC"], extra_env=env
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OpenCode: 2026-04-05..2026-04-05, total 130 tokens", result.stdout)
+        self.assertIn(
+            "Warning: OpenCode: skipped 1 unreadable line (invalid JSON); totals exclude it.",
+            result.stderr,
+        )
+        self.assertIn(
+            "Warning: OpenCode: skipped 1 unreadable file; totals exclude it.", result.stderr
+        )
+        report = self.root / "opencode_report.json"
+        script = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "opencode_usage.py"),
+                "--opencode-home",
+                str(data),
+                "--out",
+                str(report),
+                "--timezone",
+                "UTC",
+            ],
+            capture_output=True,
+            text=True,
+            env=clean_env(self.home, None, {"OPENCODE_DB": "custom.sqlite"}),
+            timeout=60,
+        )
+        self.assertEqual(script.returncode, 0, script.stderr)
+        exported = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(exported["agent"], "opencode")
+        self.assertEqual(exported["summary"]["total_tokens"], 130)
+        self.assertEqual(stat.S_IMODE(report.stat().st_mode), 0o600)
+        for text in (
+            out.read_text(encoding="utf-8"),
+            report.read_text(encoding="utf-8"),
+            result.stdout + result.stderr,
+            script.stderr,
+        ):
+            for secret in ("ses-secret", "msg-secret", "secret-relay", "SECRET_OPENCODE", "not json"):
+                self.assertNotIn(secret, text)
+        self.assertNotIn(str(self.root), result.stderr)
+
+    def test_opencode_direct_deepseek_calls_are_not_added_to_platform_export(self) -> None:
+        t = OPENCODE_DAY_1
+        export_dir = self.root / "opencode-export"
+        export_dir.mkdir()
+        (export_dir / "amount-2026-04-04_2026-05-04.csv").write_text(AMOUNT_CSV, encoding="utf-8")
+
+        def totals(provider: str) -> dict[str, int]:
+            home = self.root / f"opencode-{provider}"
+            write_opencode_db(
+                home / ".local" / "share" / "opencode" / "opencode.db",
+                [("s", t, opencode_v1(t, "deepseek-v4-flash", opencode_tokens(40, 10), provider))],
+            )
+            out = self.root / f"opencode-{provider}.html"
+            result = run_cli(
+                home,
+                [
+                    "--deepseek-export",
+                    str(export_dir),
+                    "--out",
+                    str(out),
+                    "--no-open",
+                    "--timezone",
+                    "UTC",
+                ],
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            _, payload = embedded_payload(out.read_text(encoding="utf-8"))
+            return {
+                source["agent"]: sum(row["totalTokens"] for row in source["rows"])
+                for source in payload["dataset"]["sources"]
+            }
+
+        self.assertEqual(totals("deepseek"), {"opencode": 50, "deepseek": 350})
+        self.assertEqual(totals("openrouter"), {"opencode": 50, "deepseek": 400})
 
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
