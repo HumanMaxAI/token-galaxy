@@ -2,8 +2,8 @@
 
 [English](README.md) | 简体中文
 
-Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness、Antigravity（`agy`）
-和 Cursor 的 token 用量，生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
+Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness、Antigravity（`agy`）、
+Gemini CLI 和 Cursor 的 token 用量，生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
 
 ![Token Galaxy 独立页面的 Galaxy 视图](docs/screenshot.png)
 
@@ -89,6 +89,9 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
   `brain/*/.system_generated/logs/transcript.jsonl`（缺失时回退到
   `transcript_full.jsonl`）。旧版日志或 checkpoint 步骤缺少 `model` 时，会以只读方式
   从 `$AGY_HOME/conversations/<id>.db` 补全。
+- **Gemini CLI**：`$GEMINI_CLI_HOME`（默认 `~/.gemini`）下的
+  `tmp/*/chats/**/*.json`（不含 `logs.json`）和 `tmp/*/chats/**/*.jsonl`；追加式
+  `.jsonl` 中重复的消息 ID 会自动去重。
 
 两个可选参数用于读取导出文件：
 
@@ -172,7 +175,8 @@ python3 scripts/claude_usage.py --out claude_usage.json
 导入的 JSON：Codex 用 `python3 scripts/codex_usage.py --out codex_usage_export`
 （导入 `codex_usage_export/codex_usage.json`），DeepSeek Harness 用 `python3
 scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），Antigravity
-（`agy`）用 `python3 scripts/agy_usage.py --out agy_usage.json`，Cursor 用
+（`agy`）用 `python3 scripts/agy_usage.py --out agy_usage.json`，Gemini CLI 用
+`python3 scripts/gemini_usage.py --out gemini_cli_usage.json`，Cursor 用
 `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
 cursor_usage.json`。运行这些脚本需要 Python 3.11 或更高版本。
 

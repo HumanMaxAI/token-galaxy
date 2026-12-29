@@ -3,8 +3,8 @@
 [简体中文](README.zh-CN.md)
 
 Token Galaxy turns local Claude Code, Codex, DeepSeek Harness, Antigravity
-(`agy`) and Cursor token usage into one self-contained offline HTML page with
-**Galaxy** and **Insights** views.
+(`agy`), Gemini CLI and Cursor token usage into one self-contained offline HTML
+page with **Galaxy** and **Insights** views.
 
 ![Token Galaxy standalone page showing the Galaxy view](docs/screenshot.png)
 
@@ -109,6 +109,9 @@ never include the version.
   under `$AGY_HOME` (default `~/.gemini/antigravity-cli`). When `model` is
   omitted in older transcripts or checkpoint steps, the collector recovers it
   read-only from `$AGY_HOME/conversations/<id>.db`.
+- **Gemini CLI**: `tmp/*/chats/**/*.json` (excluding `logs.json`) and
+  `tmp/*/chats/**/*.jsonl` under `$GEMINI_CLI_HOME` (default `~/.gemini`).
+  Duplicate message IDs in append-only `.jsonl` logs are deduplicated.
 
 Two optional flags add exported data:
 
@@ -214,6 +217,7 @@ scripts/codex_usage.py --out codex_usage_export` (import
 `codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
 scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`),
 Antigravity (`agy`) with `python3 scripts/agy_usage.py --out agy_usage.json`,
+Gemini CLI with `python3 scripts/gemini_usage.py --out gemini_cli_usage.json`,
 and Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv
 --out cursor_usage.json`. Python 3.11 or newer is required for the collectors.
 

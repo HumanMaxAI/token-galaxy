@@ -190,6 +190,50 @@ AGY_LINES = [
     },
 ]
 
+GEMINI_SESSION_JSON = {
+    "sessionId": "gemini-sess-secret-1",
+    "startTime": "2026-04-05T10:00:00Z",
+    "messages": [
+        {
+            "id": "g-user-1",
+            "timestamp": "2026-04-05T10:00:00Z",
+            "type": "user",
+            "content": "SECRET_GEMINI_USER",
+        },
+        {
+            "id": "g-msg-1",
+            "timestamp": "2026-04-05T10:00:05Z",
+            "type": "gemini",
+            "content": "SECRET_GEMINI_CONTENT",
+            "thoughts": [{"subject": "SECRET_GEMINI_THOUGHT"}],
+            "model": "gemini-3-flash-preview",
+            "tokens": {
+                "input": 200,
+                "cached": 100,
+                "output": 30,
+                "thoughts": 20,
+                "tool": 10,
+                "total": 260,
+            },
+        },
+        {
+            "id": "g-msg-2",
+            "timestamp": "2026-04-06T11:00:00Z",
+            "type": "gemini",
+            "content": "SECRET_GEMINI_CONTENT_2",
+            "model": "gemini-3.1-pro-preview",
+            "tokens": {
+                "input": 100,
+                "cached": 40,
+                "output": 15,
+                "thoughts": 5,
+                "tool": 0,
+                "total": 120,
+            },
+        },
+    ],
+}
+
 CURSOR_CSV = (
     "Date,Model,Total Tokens,Input (w/ Cache Write),Input (w/o Cache Write),Cache Read,Output Tokens\n"
     "2026-04-05,claude-4.6-opus,1000,100,200,300,400\n"
@@ -242,6 +286,20 @@ def add_agy(home: Path, conv_id: str = "conv-secret-1", name: str = "transcript.
         / name
     )
     write_lines(path, AGY_LINES)
+    return path
+
+
+def add_gemini_cli(home: Path) -> Path:
+    path = (
+        home
+        / ".gemini"
+        / "tmp"
+        / "proj-secret"
+        / "chats"
+        / "session-2026-04-05.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(GEMINI_SESSION_JSON), encoding="utf-8")
     return path
 
 
@@ -319,6 +377,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertIn("Codex: not found, skipped", result.stdout)
         self.assertIn("DeepSeek Harness: not found, skipped", result.stdout)
         self.assertIn("Antigravity: not found, skipped", result.stdout)
+        self.assertIn("Gemini CLI: not found, skipped", result.stdout)
         self.assertIn(
             "The file contains your real usage and costs. Check before sharing.",
             result.stdout,
@@ -368,13 +427,14 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(existing.read_text(encoding="utf-8"), "OLD")
-        for name in ("Claude Code", "Codex", "DeepSeek Harness", "Antigravity"):
+        for name in ("Claude Code", "Codex", "DeepSeek Harness", "Antigravity", "Gemini CLI"):
             self.assertIn(name, result.stdout)
         self.assertIn("searched", result.stderr)
         self.assertIn("Claude Code", result.stderr)
         self.assertIn("Codex", result.stderr)
         self.assertIn("DeepSeek Harness", result.stderr)
         self.assertIn("Antigravity", result.stderr)
+        self.assertIn("Gemini CLI", result.stderr)
         self.assertIn("No file was written", result.stderr)
 
         empty_cwd = self.root / "empty-cwd"
@@ -447,6 +507,7 @@ class StandaloneCliTests(unittest.TestCase):
         add_codex(self.home)
         add_dsh(self.home)
         add_agy(self.home)
+        add_gemini_cli(self.home)
         cursor_csv = self.root / "cursor.csv"
         cursor_csv.write_text(CURSOR_CSV, encoding="utf-8")
         export_dir = self.root / "export"
@@ -476,6 +537,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertIn("Claude Code: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Codex: 2026-04-05..2026-04-06, total 240 tokens", result.stdout)
         self.assertIn("Antigravity: 2026-04-05..2026-04-06, total 410 tokens", result.stdout)
+        self.assertIn("Gemini CLI: 2026-04-05..2026-04-06, total 380 tokens", result.stdout)
         self.assertIn("DeepSeek platform: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("DeepSeek (combined): 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Cursor: 2026-04-04..2026-04-05, total 2500 tokens", result.stdout)
@@ -491,6 +553,7 @@ class StandaloneCliTests(unittest.TestCase):
                 "codex": 240,
                 "deepseek": 400,
                 "agy": 410,
+                "gemini-cli": 380,
                 "cursor": 2500,
             },
         )
@@ -498,7 +561,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(insights["spend"], [{"month": "2026-04", "usd": 3.75, "tokens": 400}])
         self.assertEqual(
             [tool["agent"] for tool in insights["tools"]],
-            ["Claude Code", "Codex", "DeepSeek Harness", "Antigravity"],
+            ["Claude Code", "Codex", "DeepSeek Harness", "Antigravity", "Gemini CLI"],
         )
         self.assertEqual(
             insights["tools"][0],
@@ -507,6 +570,10 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(
             insights["tools"][3],
             {"agent": "Antigravity", "input": 350, "cached": 110, "output": 60, "calls": 3},
+        )
+        self.assertEqual(
+            insights["tools"][4],
+            {"agent": "Gemini CLI", "input": 300, "cached": 140, "output": 80, "calls": 2},
         )
         self.assertGreater(sum(sum(row) for row in insights["hours"]), 0)
 
@@ -881,6 +948,145 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(by_date_tokens[("2026-10-12", 22)], ("unknown", "unknown"))
         self.assertEqual(stats["missing_model_events"], 2)
 
+    def test_gemini_cli_json_jsonl_subagent_dedup_privacy_and_symlinks(self) -> None:
+        from zoneinfo import ZoneInfo
+        from token_galaxy import gemini_cli as gemini_mod
+
+        custom_home = self.root / "custom-gemini"
+        chats = custom_home / "tmp" / "proj-secret" / "chats"
+        chats.mkdir(parents=True)
+        # Main .json session (total = 260 + 120 = 380).
+        (chats / "session-2026-04-05.json").write_text(
+            json.dumps(GEMINI_SESSION_JSON), encoding="utf-8"
+        )
+        # logs.json must be ignored.
+        (chats / "logs.json").write_text("not a session", encoding="utf-8")
+        # Subagent chat JSON inside <session-uuid>/ (total = 110).
+        sub_dir = chats / "gemini-sess-secret-1"
+        sub_dir.mkdir()
+        (sub_dir / "abc123.json").write_text(
+            json.dumps(
+                {
+                    "sessionId": "sub-sess-secret",
+                    "messages": [
+                        {
+                            "id": "g-sub-1",
+                            "timestamp": "2026-04-07T08:00:00Z",
+                            "model": "gemini-3-flash-preview",
+                            "tokens": {
+                                "input": 80,
+                                "cached": 20,
+                                "output": 20,
+                                "thoughts": 10,
+                                "tool": 0,
+                                "total": 110,
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Append-only .jsonl with duplicate message ID (larger snapshot wins) and $set lines.
+        write_lines(
+            chats / "session-2026-05-10.jsonl",
+            [
+                {"sessionId": "jsonl-sess-secret", "kind": "meta"},
+                {
+                    "id": "g-jsonl-1",
+                    "timestamp": "2026-05-10T03:00:00Z",
+                    "model": "gemini-3-flash-preview",
+                    "tokens": {
+                        "input": 100,
+                        "cached": 0,
+                        "output": 10,
+                        "thoughts": 5,
+                        "tool": 0,
+                        "total": 115,
+                    },
+                },
+                {"$set": {"lastUpdated": "2026-05-10T03:00:01Z"}},
+                {
+                    "id": "g-jsonl-1",
+                    "timestamp": "2026-05-10T03:00:00Z",
+                    "model": "gemini-3-flash-preview",
+                    "tokens": {
+                        "input": 100,
+                        "cached": 0,
+                        "output": 20,
+                        "thoughts": 5,
+                        "tool": 0,
+                        "total": 125,
+                    },
+                },
+            ],
+        )
+        # Symlinked file and symlinked project dir must be ignored.
+        outside = self.root / "outside-gemini.json"
+        outside.write_text(
+            json.dumps(
+                {
+                    "sessionId": "outside-sess",
+                    "messages": [
+                        {
+                            "id": "g-outside-1",
+                            "timestamp": "2026-05-11T00:00:00Z",
+                            "model": "gemini-3-flash-preview",
+                            "tokens": {
+                                "input": 999,
+                                "cached": 0,
+                                "output": 1,
+                                "thoughts": 0,
+                                "tool": 0,
+                                "total": 1000,
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (chats / "sym.json").symlink_to(outside)
+        outside_proj = self.root / "outside-proj"
+        (outside_proj / "chats").mkdir(parents=True)
+        (outside_proj / "chats" / "session-x.json").write_text(
+            outside.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (custom_home / "tmp" / "proj-sym").symlink_to(outside_proj)
+
+        # Total = 380 + 110 + 125 = 615
+        out = self.root / "gemini.html"
+        result = run_cli(
+            self.home,
+            ["--out", str(out), "--no-open", "--timezone", "UTC"],
+            extra_env={"GEMINI_CLI_HOME": str(custom_home)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Gemini CLI: 2026-04-05..2026-05-10, total 615 tokens", result.stdout)
+        text = out.read_text(encoding="utf-8")
+        for secret in (
+            "SECRET_GEMINI_USER",
+            "SECRET_GEMINI_CONTENT",
+            "SECRET_GEMINI_THOUGHT",
+            "gemini-sess-secret-1",
+            "sub-sess-secret",
+            "jsonl-sess-secret",
+            "proj-secret",
+        ):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret, result.stdout)
+        _, payload = embedded_payload(text)
+        source = payload["dataset"]["sources"][0]
+        self.assertEqual(source["agent"], "gemini-cli")
+        self.assertEqual(sum(r["totalTokens"] for r in source["rows"]), 615)
+
+        # Symlinked tmp root itself is also ignored.
+        sym_root = self.root / "sym-gemini-tmp"
+        sym_root.symlink_to(custom_home / "tmp")
+        rows, stats = gemini_mod.collect([sym_root], ZoneInfo("UTC"))
+        self.assertEqual(rows, [])
+        self.assertEqual(stats["files_found"], 0)
+
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
         out = self.root / "page.html"
@@ -963,6 +1169,19 @@ class StandaloneCliTests(unittest.TestCase):
             "cache_read_tokens": 0,
             "output_tokens": 0,
         }
+        valid_gemini_jsonl = {
+            "id": "g-line-1",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "model": "gemini-3-flash-preview",
+            "tokens": {
+                "input": 1000,
+                "cached": 0,
+                "output": 0,
+                "thoughts": 0,
+                "tool": 0,
+                "total": 1000,
+            },
+        }
         truncated = '{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"usage":{"input_tokens":'
         garbage = "not json at all"
         cases = [
@@ -1009,6 +1228,16 @@ class StandaloneCliTests(unittest.TestCase):
                     / ".system_generated"
                     / "logs"
                     / "transcript.jsonl"
+                ),
+            ),
+            (
+                "Gemini CLI",
+                lambda home: write_lines(
+                    home / ".gemini" / "tmp" / "p" / "chats" / "session-1.jsonl",
+                    [valid_gemini_jsonl],
+                ),
+                lambda home: (
+                    home / ".gemini" / "tmp" / "p" / "chats" / "session-1.jsonl"
                 ),
             ),
         ]
@@ -1289,7 +1518,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertNotIn("Traceback", cost_result.stderr)
 
     def test_unreadable_local_files_are_skipped_with_warnings(self) -> None:
-        for index, source in enumerate(("Claude Code", "Codex", "DeepSeek Harness", "Antigravity")):
+        for index, source in enumerate(("Claude Code", "Codex", "DeepSeek Harness", "Antigravity", "Gemini CLI")):
             home = self.root / f"unreadable-{index}"
             good = home / f"good-{index}"
             bad = home / f"bad-{index}"
@@ -1305,7 +1534,7 @@ class StandaloneCliTests(unittest.TestCase):
                 good = home / ".dsh" / "sessions" / "good.jsonl"
                 bad = home / ".dsh" / "sessions" / "bad.jsonl"
                 lines = [DSH_LINES[0]]
-            else:
+            elif source == "Antigravity":
                 good = (
                     home
                     / ".gemini"
@@ -1327,6 +1556,10 @@ class StandaloneCliTests(unittest.TestCase):
                     / "transcript.jsonl"
                 )
                 lines = [AGY_LINES[1]]
+            else:
+                good = home / ".gemini" / "tmp" / "p" / "chats" / "session-good.jsonl"
+                bad = home / ".gemini" / "tmp" / "p" / "chats" / "session-bad.jsonl"
+                lines = [GEMINI_SESSION_JSON["messages"][1]]
             write_lines(good, lines)
             write_lines(bad, lines)
             bad.chmod(0)
@@ -3229,6 +3462,7 @@ class ScriptWrapperTests(unittest.TestCase):
         codex_home = self.root / "codex-home"
         dsh_home = self.root / "dsh-home"
         agy_home = self.root / "agy-home"
+        gemini_home = self.root / "gemini-home"
         write_lines(claude_home / "projects" / "p" / "s.jsonl", CLAUDE_LINES)
         write_lines(codex_home / "sessions" / "a.jsonl", CODEX_LINES)
         write_lines(dsh_home / "sessions" / "a.jsonl", DSH_LINES)
@@ -3236,6 +3470,9 @@ class ScriptWrapperTests(unittest.TestCase):
             agy_home / "brain" / "conv-secret-1" / ".system_generated" / "logs" / "transcript.jsonl",
             AGY_LINES,
         )
+        g_chat = gemini_home / "tmp" / "p" / "chats" / "session-2026-04-05.json"
+        g_chat.parent.mkdir(parents=True, exist_ok=True)
+        g_chat.write_text(json.dumps(GEMINI_SESSION_JSON), encoding="utf-8")
         cursor_csv = self.root / "cursor.csv"
         cursor_csv.write_text(CURSOR_CSV, encoding="utf-8")
         export_dir = self.root / "export"
@@ -3339,6 +3576,24 @@ class ScriptWrapperTests(unittest.TestCase):
         self.assertEqual(agy_report["summary"]["output_tokens"], 60)
         self.assertEqual(len(agy_report["active_hours"]), 3)
         self.assertEqual(stat.S_IMODE((work / "agy_usage.json").stat().st_mode), 0o600)
+
+        r = run_script(
+            "gemini_usage.py",
+            ["--gemini-home", str(gemini_home), "--out", "gemini_cli_usage.json", "--timezone", "UTC"],
+            self.home,
+            cwd=work,
+            path=self.path,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        gemini_report = json.loads((work / "gemini_cli_usage.json").read_text(encoding="utf-8"))
+        self.assertEqual(gemini_report["agent"], "gemini-cli")
+        self.assertEqual(gemini_report["summary"]["total_tokens"], 380)
+        self.assertEqual(gemini_report["summary"]["input_tokens"], 300)
+        self.assertEqual(gemini_report["summary"]["cached_input_tokens"], 140)
+        self.assertEqual(gemini_report["summary"]["output_tokens"], 80)
+        self.assertEqual(gemini_report["summary"]["reasoning_output_tokens"], 25)
+        self.assertEqual(len(gemini_report["active_hours"]), 2)
+        self.assertEqual(stat.S_IMODE((work / "gemini_cli_usage.json").stat().st_mode), 0o600)
 
 
 if __name__ == "__main__":

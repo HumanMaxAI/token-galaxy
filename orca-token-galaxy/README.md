@@ -38,6 +38,7 @@ scripts/codex_usage.py --out codex_usage_export` (import
 `codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
 scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`),
 Antigravity (`agy`) with `python3 scripts/agy_usage.py --out agy_usage.json`,
+Gemini CLI with `python3 scripts/gemini_usage.py --out gemini_cli_usage.json`,
 and Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv
 --out cursor_usage.json`. Python 3.11 or newer is required for the collectors.
 
@@ -197,7 +198,8 @@ The panel follows the layout in `docs/design-prototype.html`:
   deterministic color derived from its own name. The prototype's screenshot
   URL parameters are not implemented.
 - `deepseek` is shown as **DeepSeek Harness** with a green agent color,
-  `agy` as **Antigravity** with a teal agent color (with `gemini*` models
+  `agy` as **Antigravity** with a teal agent color, `gemini-cli` as
+  **Gemini CLI** with an amber agent color (both with `gemini*` models
   grouped under **Google** in Insights), and
   `cursor` as **Cursor** with a gray-purple agent color; models starting with
   `deepseek` use names such as **DeepSeek Flash**, **DeepSeek V4 Pro** and
@@ -295,7 +297,7 @@ measured.
 
 The local usage collectors (`scripts/claude_usage.py`,
 `scripts/codex_usage.py`, `scripts/deepseek_usage.py`,
-`scripts/agy_usage.py`, `scripts/cursor_usage.py`) add a top-level `"active_hours"` array: sorted,
+`scripts/agy_usage.py`, `scripts/gemini_usage.py`, `scripts/cursor_usage.py`) add a top-level `"active_hours"` array: sorted,
 deduplicated local `"YYYY-MM-DDTHH"` hours (in `--timezone`) for records that
 count toward usage. `scripts/deepseek_platform.py` adds a top-level `"spend"`
 array with monthly `{"month":"YYYY-MM","usd","tokens"}`: USD `cost` values from

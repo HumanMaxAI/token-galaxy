@@ -35,6 +35,7 @@ export const DESIGN_COLORS: Readonly<Record<string, Rgb>> = {
   Codex: [0.32, 0.5, 0.98],
   'DeepSeek Harness': [0.3, 0.8, 0.52],
   Antigravity: [0.27, 0.72, 0.79],
+  'Gemini CLI': [0.91, 0.72, 0.22],
   Cursor: [0.62, 0.56, 0.78]
 }
 

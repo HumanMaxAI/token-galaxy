@@ -94,6 +94,7 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     ['codex', 'Codex'],
     ['claude-code', 'Claude Code'],
     ['agy', 'Antigravity'],
+    ['gemini-cli', 'Gemini CLI'],
     ['other', 'Other…']
   ] as const) {
     const option = document.createElement('option')
