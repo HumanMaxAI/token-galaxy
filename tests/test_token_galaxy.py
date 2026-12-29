@@ -1087,6 +1087,178 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(stats["files_found"], 0)
 
+    def test_agy_reads_usage_directly_from_conversation_db_and_dedups_forks(self) -> None:
+        import sqlite3
+        from zoneinfo import ZoneInfo
+        from token_galaxy import agy as agy_mod
+
+        def enc_varint(val: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = val & 0x7F
+                val >>= 7
+                if val:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    break
+            return bytes(out)
+
+        def pb_varint(field: int, val: int) -> bytes:
+            return enc_varint((field << 3) | 0) + enc_varint(val)
+
+        def pb_bytes(field: int, payload: bytes) -> bytes:
+            return enc_varint((field << 3) | 2) + enc_varint(len(payload)) + payload
+
+        def pb_str(field: int, text: str) -> bytes:
+            return pb_bytes(field, text.encode("utf-8"))
+
+        def make_gen_meta(exec_id: str, enum_id: int, f19: str | None, f21: str | None) -> bytes:
+            inner = pb_varint(3, enum_id)
+            if f19 is not None:
+                inner += pb_str(19, f19)
+            if f21 is not None:
+                inner += pb_str(21, f21)
+            return pb_str(4, exec_id) + pb_bytes(1, inner)
+
+        def make_step_usage_meta(
+            ts_sec: int,
+            exec_id: str,
+            enum_id: int,
+            raw_in: int,
+            out_tok: int,
+            cache_read: int,
+            rid: str | None,
+            *,
+            cache_write: int = 0,
+        ) -> bytes:
+            ts_msg = pb_varint(1, ts_sec)
+            u_msg = pb_varint(1, enum_id) + pb_varint(2, raw_in) + pb_varint(3, out_tok)
+            if cache_write:
+                u_msg += pb_varint(4, cache_write)
+            u_msg += pb_varint(5, cache_read)
+            if rid:
+                u_msg += pb_str(7, rid)
+            return (
+                pb_bytes(1, ts_msg)
+                + pb_bytes(9, u_msg)
+                + pb_varint(11, enum_id)
+                + pb_str(12, exec_id)
+            )
+
+        def write_db(path: Path, gens: list[tuple[int, bytes]], steps: list[tuple[int, bytes]]) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(path)
+            con.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+            con.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)")
+            con.executemany("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)", gens)
+            con.executemany("INSERT INTO steps (idx, metadata) VALUES (?, ?)", steps)
+            con.commit()
+            con.close()
+
+        agy_home = self.root / "agy-db-usage"
+        convs_dir = agy_home / "conversations"
+        convs_dir.mkdir(parents=True)
+
+        # 1) Pure DB-only conversation (no transcript.jsonl), including gemini-default -> f21.
+        # 2026-08-18T00:00:00Z = 1787011200
+        write_db(
+            convs_dir / "conv-db-only.db",
+            [
+                (0, make_gen_meta("e-1", 1298, "gemini-default", "Gemini 3.5 Flash (High)")),
+                (1, make_gen_meta("e-2", 1318, "gemini-3.8-flash", None)),
+            ],
+            [
+                (1, make_step_usage_meta(1787011200, "e-1", 1298, 1000, 50, 200, "rid-db-only-1")),
+                (2, make_step_usage_meta(1787011260, "e-2", 1318, 500, 25, 100, "rid-shared-fork")),
+            ],
+        )
+
+        # 2) Pre-Oct conversation with a token-less transcript.jsonl + overlapping step and DB-only step.
+        overlap_logs = agy_home / "brain" / "conv-overlap" / ".system_generated" / "logs"
+        write_lines(
+            overlap_logs / "transcript.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-09-10T00:00:00Z",
+                    "content": "no tokens here",
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-09-10T00:01:00Z",
+                    "model": "gemini-4-neon-high",
+                    "input_tokens": 300,
+                    "cache_read_tokens": 100,
+                    "output_tokens": 20,
+                },
+            ],
+        )
+        # 2026-09-10T00:01:00Z = 1788998460, 2026-09-10T00:02:00Z = 1788998520
+        write_db(
+            convs_dir / "conv-overlap.db",
+            [(0, make_gen_meta("eo-1", 1532, "gemini-4-neon", "Gemini 4 Neon (High)"))],
+            [
+                # Same step_index=1 as transcript.jsonl -> must NOT double-count, must attach rid.
+                (1, make_step_usage_meta(1788998460, "eo-1", 1532, 300, 20, 100, "rid-overlap-1")),
+                # Extra DB-only step_index=2 (e.g. unflushed transcript) -> MUST be included.
+                (2, make_step_usage_meta(1788998520, "eo-1", 1532, 400, 30, 50, "rid-db-extra-2")),
+            ],
+        )
+
+        # 3) Forked conversation replaying rid-shared-fork and rid-overlap-1 -> MUST dedup both!
+        # 2026-09-11T00:00:00Z = 1789084800
+        write_db(
+            convs_dir / "conv-fork.db",
+            [
+                (0, make_gen_meta("ef-1", 1318, "gemini-3.8-flash", None)),
+                (1, make_gen_meta("ef-2", 1532, "gemini-4-neon", "Gemini 4 Neon (High)")),
+            ],
+            [
+                (1, make_step_usage_meta(1787011260, "ef-1", 1318, 500, 25, 100, "rid-shared-fork")),
+                (2, make_step_usage_meta(1788998460, "ef-2", 1532, 300, 20, 100, "rid-overlap-1")),
+                (3, make_step_usage_meta(1789084800, "ef-1", 1318, 200, 10, 0, "rid-fork-unique")),
+            ],
+        )
+
+        # 4) Symlinked .db file must be ignored.
+        outside_db = self.root / "outside.db"
+        write_db(
+            outside_db,
+            [(0, make_gen_meta("ex-1", 1318, "gemini-3.8-flash", None))],
+            [(1, make_step_usage_meta(1789084860, "ex-1", 1318, 9999, 1, 0, "rid-outside"))],
+        )
+        (convs_dir / "conv-sym.db").symlink_to(outside_db)
+
+        rows, stats = agy_mod.collect([agy_home / "brain"], ZoneInfo("UTC"))
+        # Expected unique rows:
+        # rid-db-only-1:  1000+200+50 = 1250  (gemini-3.5-flash-high)
+        # rid-shared-fork: 500+100+25 =  625  (gemini-3.8-flash)
+        # rid-overlap-1:   300+100+20 =  420  (gemini-4-neon-high)
+        # rid-db-extra-2:  400+50+30  =  480  (gemini-4-neon-high)
+        # rid-fork-unique: 200+0+10   =  210  (gemini-3.8-flash)
+        # Total = 2985
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(sum(r["total_tokens"] for r in rows), 2985)
+        by_model = {}
+        for r in rows:
+            by_model[r["model"]] = by_model.get(r["model"], 0) + r["total_tokens"]
+        self.assertEqual(
+            by_model,
+            {
+                "gemini-3.5-flash-high": 1250,
+                "gemini-3.8-flash": 835,
+                "gemini-4-neon-high": 900,
+            },
+        )
+        self.assertEqual(stats["missing_model_events"], 0)
+
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
         out = self.root / "page.html"

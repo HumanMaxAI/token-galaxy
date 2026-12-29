@@ -113,18 +113,66 @@ def _pb_utf8(raw):
         return None
 
 
-def _extract_step_meta(blob):
+def _extract_step_info(blob):
     fields = _decode_pb_fields(blob)
     if not fields:
-        return None, None
+        return None, None, None, None, None
+    ts_sec = None
     exec_id = None
-    enum_id = None
+    step_enum = None
+    f9_enum = None
+    usage_dict = None
+    rid = None
     for field, wt, val in fields:
-        if field == 11 and wt == 0:
-            enum_id = val
+        if field == 1 and wt == 2:
+            ts_fields = _decode_pb_fields(val)
+            if ts_fields:
+                for tf, twt, tval in ts_fields:
+                    if tf == 1 and twt == 0:
+                        ts_sec = tval
+                        break
+        elif field == 9 and wt == 2:
+            u_fields = _decode_pb_fields(val)
+            if u_fields:
+                raw = read = write = output = None
+                rid7 = rid11 = None
+                for uf, uwt, uval in u_fields:
+                    if uf == 1 and uwt == 0:
+                        f9_enum = uval
+                    elif uf == 2 and uwt == 0:
+                        raw = uval
+                    elif uf == 3 and uwt == 0:
+                        output = uval
+                    elif uf == 4 and uwt == 0:
+                        write = uval
+                    elif uf == 5 and uwt == 0:
+                        read = uval
+                    elif uf == 7 and uwt == 2:
+                        rid7 = _pb_utf8(uval)
+                    elif uf == 11 and uwt == 2:
+                        rid11 = _pb_utf8(uval)
+                if any(v is not None for v in (raw, read, write, output)):
+                    raw_v = raw or 0
+                    read_v = read or 0
+                    write_v = write or 0
+                    output_v = output or 0
+                    usage_dict = {
+                        "input_tokens": raw_v + read_v + write_v,
+                        "uncached_input_tokens": raw_v,
+                        "cached_input_tokens": read_v,
+                        "cache_creation_input_tokens": write_v,
+                        "output_tokens": output_v,
+                        "total_tokens": raw_v + read_v + write_v + output_v,
+                    }
+                candidate_rid = rid7 or rid11
+                if isinstance(candidate_rid, str) and candidate_rid:
+                    rid = candidate_rid
+        elif field == 11 and wt == 0:
+            step_enum = val
         elif field == 12 and wt == 2:
             exec_id = _pb_utf8(val)
-    return exec_id, enum_id
+    enum_id = step_enum if step_enum is not None else f9_enum
+    return ts_sec, exec_id, enum_id, usage_dict, rid
 
 
 def _extract_gen_meta(blob):
@@ -162,8 +210,8 @@ def _resolve_db_model(f19, f21):
         match = EFFORT_RE.search(f21.strip())
         if match:
             effort = match.group(1).lower()
-    if isinstance(f19, str) and f19.strip():
-        base = f19.strip()
+    base = f19.strip() if isinstance(f19, str) else ""
+    if base and base.lower() != "gemini-default":
         if effort and not base.lower().endswith("-" + effort):
             candidate = f"{base}-{effort}"
         else:
@@ -172,17 +220,17 @@ def _resolve_db_model(f19, f21):
     if isinstance(f21, str) and f21.strip():
         slug = re.sub(r"[^A-Za-z0-9_.:-]+", "-", f21.strip().lower()).strip("-")
         return label(slug)
+    if base:
+        return label(base)
     return "unknown"
 
 
-def _load_conv_models(convs_dir, conv_id):
-    """Read-only lookup of step_index -> model from conversations/<id>.db."""
-    if not convs_dir.is_dir() or convs_dir.is_symlink():
-        return {}
-    db_path = convs_dir / f"{conv_id}.db"
+def _load_conv_db(db_path):
+    """Read-only load of step_index -> model and step usage from conversations/<id>.db."""
     if db_path.is_symlink() or not db_path.is_file():
-        return {}
+        return None
     step_models = {}
+    db_steps = {}
     con = None
     try:
         uri = db_path.resolve().as_uri() + "?mode=ro"
@@ -190,37 +238,78 @@ def _load_conv_models(convs_dir, conv_id):
         cur = con.cursor()
         exec_models = {}
         enum_models = {}
-        for (blob,) in cur.execute("SELECT data FROM gen_metadata"):
-            if not blob:
-                continue
-            exec_id, enum_id, f19, f21 = _extract_gen_meta(blob)
-            resolved = _resolve_db_model(f19, f21)
-            if resolved == "unknown":
-                continue
-            if isinstance(exec_id, str) and exec_id:
-                exec_models[exec_id] = resolved
-            if isinstance(enum_id, int) and enum_id not in enum_models:
-                enum_models[enum_id] = resolved
-        for idx, meta in cur.execute("SELECT idx, metadata FROM steps"):
-            if not isinstance(idx, int) or isinstance(idx, bool) or not meta:
-                continue
-            exec_id, enum_id = _extract_step_meta(meta)
-            resolved = None
-            if isinstance(exec_id, str) and exec_id:
-                resolved = exec_models.get(exec_id)
-            if resolved is None and isinstance(enum_id, int):
-                resolved = enum_models.get(enum_id)
-            if resolved and resolved != "unknown":
-                step_models[idx] = resolved
+        tables = {
+            row[0]
+            for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if "gen_metadata" in tables:
+            for (blob,) in cur.execute("SELECT data FROM gen_metadata"):
+                if not blob:
+                    continue
+                exec_id, enum_id, f19, f21 = _extract_gen_meta(blob)
+                resolved = _resolve_db_model(f19, f21)
+                if resolved == "unknown":
+                    continue
+                if isinstance(exec_id, str) and exec_id:
+                    exec_models[exec_id] = resolved
+                if isinstance(enum_id, int) and enum_id not in enum_models:
+                    enum_models[enum_id] = resolved
+        if "steps" in tables:
+            for idx, meta in cur.execute("SELECT idx, metadata FROM steps"):
+                if not isinstance(idx, int) or isinstance(idx, bool) or not meta:
+                    continue
+                ts_sec, exec_id, enum_id, usage_dict, rid = _extract_step_info(meta)
+                model = "unknown"
+                if isinstance(exec_id, str) and exec_id:
+                    model = exec_models.get(exec_id, "unknown")
+                if model == "unknown" and isinstance(enum_id, int):
+                    model = enum_models.get(enum_id, "unknown")
+                if model != "unknown":
+                    step_models[idx] = model
+                if usage_dict is not None:
+                    db_steps[idx] = {
+                        "ts_sec": ts_sec,
+                        "model": model,
+                        "usage": usage_dict,
+                        "rid": rid,
+                    }
     except (sqlite3.Error, OSError, ValueError):
-        return {}
+        return None
     finally:
         if con is not None:
             try:
                 con.close()
             except sqlite3.Error:
                 pass
-    return step_models
+    return step_models, db_steps
+
+
+def _db_files_in(roots):
+    seen = set()
+    for root in roots:
+        if root.is_symlink():
+            continue
+        parent = root.parent
+        if parent.is_symlink() or not parent.is_dir():
+            continue
+        convs_dir = parent / "conversations"
+        if convs_dir.is_symlink() or not convs_dir.is_dir():
+            continue
+        try:
+            entries = sorted(convs_dir.iterdir())
+        except OSError:
+            continue
+        for db_path in entries:
+            if db_path.suffix != ".db" or db_path.is_symlink() or not db_path.is_file():
+                continue
+            try:
+                st = db_path.stat()
+                identity = (st.st_dev, st.st_ino)
+            except OSError:
+                continue
+            if identity not in seen:
+                seen.add(identity)
+                yield db_path.stem, db_path
 
 
 def label(v):
@@ -309,6 +398,26 @@ def files_in(roots):
                 yield conv_dir.name, chosen
 
 
+def _row_rank(row):
+    return (
+        row["total_tokens"],
+        row["output_tokens"],
+        -row["incomplete_events"],
+        int(row["model"] != "unknown"),
+    )
+
+
+def _merge_row(target, key, row, stats):
+    old = target.get(key)
+    if old:
+        stats["duplicate_records"] += 1
+        if any(old[k] != row[k] for k in FIELDS):
+            stats["conflicting_duplicates"] += 1
+        if _row_rank(row) <= _row_rank(old):
+            return
+    target[key] = row
+
+
 def collect(roots, tz, *, include_sessions=True):
     stats = collections.Counter(
         {
@@ -328,92 +437,151 @@ def collect(roots, tz, *, include_sessions=True):
             )
         }
     )
-    best = {}
+    transcripts = {}
     for conv_id, path in files_in(roots):
-        stats["files_found"] += 1
-        conv_models = None
-        try:
-            with path.open("r", encoding="utf-8", errors="replace") as fp:
-                for idx, line in enumerate(fp):
-                    if not line.strip():
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except ValueError:
-                        stats["invalid_lines"] += 1
-                        continue
-                    if not isinstance(obj, dict):
-                        continue
-                    parsed = usage(obj)
-                    if parsed is None:
-                        continue
-                    u, incomplete = parsed
-                    stats["usage_records"] += 1
-                    if not u["total_tokens"]:
-                        stats["zero_usage_records"] += 1
-                        continue
-                    ts = obj.get("created_at")
-                    try:
-                        when = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                        if when.tzinfo is None:
-                            raise ValueError("missing timezone")
-                        local = when.astimezone(tz)
-                        date = local.date().isoformat()
-                        hour = local.strftime("%Y-%m-%dT%H")
-                    except (ValueError, AttributeError, OverflowError):
-                        stats["undated_records"] += 1
-                        continue
-                    rid = obj.get("response_id")
-                    step_index = obj.get("step_index")
-                    if isinstance(rid, str) and rid:
-                        key = ("response", rid)
-                    elif isinstance(step_index, int) and not isinstance(step_index, bool):
-                        key = ("step", conv_id, step_index)
-                    else:
-                        key = ("line", str(path), idx)
-                    model = label(obj.get("model"))
-                    if (
-                        model == "unknown"
-                        and isinstance(step_index, int)
-                        and not isinstance(step_index, bool)
-                    ):
-                        if conv_models is None:
-                            conv_models = _load_conv_models(
-                                path.parents[4] / "conversations", conv_id
-                            )
-                        recovered = conv_models.get(step_index)
-                        if recovered and recovered != "unknown":
-                            model = recovered
-                    row = dict(
-                        date=date,
-                        model=model,
-                        provider=provider_for(model),
-                        agent="agy",
-                        incomplete_events=int(incomplete),
-                        _hour=hour,
-                        **u,
-                    )
-                    if include_sessions:
-                        row["session"] = digest(conv_id)
-                    old = best.get(key)
-                    if old:
-                        stats["duplicate_records"] += 1
-                        if any(old[k] != row[k] for k in FIELDS):
-                            stats["conflicting_duplicates"] += 1
-                        if (
-                            row["total_tokens"],
-                            row["output_tokens"],
-                            -row["incomplete_events"],
-                        ) <= (
-                            old["total_tokens"],
-                            old["output_tokens"],
-                            -old["incomplete_events"],
-                        ):
+        if conv_id not in transcripts:
+            transcripts[conv_id] = path
+    dbs = {}
+    for conv_id, db_path in _db_files_in(roots):
+        if conv_id not in dbs:
+            dbs[conv_id] = db_path
+    best = {}
+    for conv_id in sorted(set(transcripts) | set(dbs)):
+        path = transcripts.get(conv_id)
+        db_path = dbs.get(conv_id)
+        conv_steps = {}
+        unindexed = []
+
+        if path is not None:
+            stats["files_found"] += 1
+            try:
+                with path.open("r", encoding="utf-8", errors="replace") as fp:
+                    for idx, line in enumerate(fp):
+                        if not line.strip():
                             continue
-                    best[key] = row
-            stats["files_read"] += 1
-        except OSError:
-            stats["unreadable_files"] += 1
+                        try:
+                            obj = json.loads(line)
+                        except ValueError:
+                            stats["invalid_lines"] += 1
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        parsed = usage(obj)
+                        if parsed is None:
+                            continue
+                        u, incomplete = parsed
+                        stats["usage_records"] += 1
+                        if not u["total_tokens"]:
+                            stats["zero_usage_records"] += 1
+                            continue
+                        ts = obj.get("created_at")
+                        try:
+                            when = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                            if when.tzinfo is None:
+                                raise ValueError("missing timezone")
+                            local = when.astimezone(tz)
+                            date = local.date().isoformat()
+                            hour = local.strftime("%Y-%m-%dT%H")
+                        except (ValueError, AttributeError, OverflowError):
+                            stats["undated_records"] += 1
+                            continue
+                        rid = obj.get("response_id")
+                        rid = rid if isinstance(rid, str) and rid else None
+                        step_index = obj.get("step_index")
+                        model = label(obj.get("model"))
+                        row = dict(
+                            date=date,
+                            model=model,
+                            provider=provider_for(model),
+                            agent="agy",
+                            incomplete_events=int(incomplete),
+                            _hour=hour,
+                            _rid=rid,
+                            **u,
+                        )
+                        if include_sessions:
+                            row["session"] = digest(conv_id)
+                        if isinstance(step_index, int) and not isinstance(step_index, bool):
+                            _merge_row(conv_steps, step_index, row, stats)
+                        else:
+                            key = ("response", rid) if rid else ("line", str(path), idx)
+                            unindexed.append((key, row))
+                stats["files_read"] += 1
+            except OSError:
+                stats["unreadable_files"] += 1
+
+        if db_path is not None:
+            if path is None:
+                stats["files_found"] += 1
+            loaded = _load_conv_db(db_path)
+            if loaded is None:
+                if path is None:
+                    stats["unreadable_files"] += 1
+            else:
+                if path is None:
+                    stats["files_read"] += 1
+                step_models, db_steps = loaded
+                for idx, info in sorted(db_steps.items()):
+                    if idx in conv_steps:
+                        existing = conv_steps[idx]
+                        if existing["model"] == "unknown" and info["model"] != "unknown":
+                            existing["model"] = info["model"]
+                            existing["provider"] = provider_for(info["model"])
+                        if not existing.get("_rid") and info["rid"]:
+                            existing["_rid"] = info["rid"]
+                        u_db = info["usage"]
+                        if (u_db["total_tokens"], u_db["output_tokens"]) > (
+                            existing["total_tokens"],
+                            existing["output_tokens"],
+                        ):
+                            for field_name in FIELDS:
+                                existing[field_name] = u_db[field_name]
+                    else:
+                        u_db = info["usage"]
+                        if not u_db["total_tokens"]:
+                            stats["zero_usage_records"] += 1
+                            continue
+                        ts_sec = info["ts_sec"]
+                        if not isinstance(ts_sec, int) or isinstance(ts_sec, bool) or ts_sec <= 0:
+                            stats["undated_records"] += 1
+                            continue
+                        try:
+                            local = dt.datetime.fromtimestamp(ts_sec, dt.timezone.utc).astimezone(tz)
+                            date = local.date().isoformat()
+                            hour = local.strftime("%Y-%m-%dT%H")
+                        except (ValueError, OSError, OverflowError):
+                            stats["undated_records"] += 1
+                            continue
+                        stats["usage_records"] += 1
+                        model = info["model"]
+                        row = dict(
+                            date=date,
+                            model=model,
+                            provider=provider_for(model),
+                            agent="agy",
+                            incomplete_events=0,
+                            _hour=hour,
+                            _rid=info["rid"],
+                            **u_db,
+                        )
+                        if include_sessions:
+                            row["session"] = digest(conv_id)
+                        conv_steps[idx] = row
+                for idx, row in conv_steps.items():
+                    if row["model"] == "unknown":
+                        recovered = step_models.get(idx)
+                        if recovered and recovered != "unknown":
+                            row["model"] = recovered
+                            row["provider"] = provider_for(recovered)
+
+        for step_index, row in sorted(conv_steps.items()):
+            rid = row.pop("_rid", None)
+            key = ("response", rid) if rid else ("step", conv_id, step_index)
+            _merge_row(best, key, row, stats)
+        for key, row in unindexed:
+            row.pop("_rid", None)
+            _merge_row(best, key, row, stats)
+
     rows = list(best.values())
     stats["incomplete_events"] = sum(r["incomplete_events"] for r in rows)
     stats["missing_model_events"] = sum(r["model"] == "unknown" for r in rows)
@@ -481,7 +649,7 @@ def main():
             "input_tokens includes cache read and cache creation tokens",
             "cached_input_tokens counts cache reads only",
             "reasoning_output_tokens not separately available; null means unknown",
-            "missing model names in older transcripts and checkpoint steps are recovered from conversations/<id>.db (read-only) when available",
+            "reads both brain/*/.system_generated/logs/transcript*.jsonl and conversations/*.db (read-only), deduplicating overlapping steps and forked conversations by response_id",
             "usage is based on surviving local logs, not verified billing",
         ],
         "daily": aggregate(rows, ("date",)),

@@ -161,7 +161,7 @@ def collect_all(
         "Claude Code ($CLAUDE_CONFIG_DIR or ~/.claude projects)",
         "Codex ($CODEX_HOME or ~/.codex sessions and archived_sessions)",
         "DeepSeek Harness (~/.dsh sessions)",
-        "Antigravity ($AGY_HOME or ~/.gemini/antigravity-cli brain)",
+        "Antigravity ($AGY_HOME or ~/.gemini/antigravity-cli brain and conversations)",
         "Gemini CLI ($GEMINI_CLI_HOME or ~/.gemini tmp/*/chats)",
     ]
 

@@ -87,8 +87,9 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
   `.jsonl.zstd`。
 - **Antigravity（`agy`）**：`$AGY_HOME`（默认 `~/.gemini/antigravity-cli`）下的
   `brain/*/.system_generated/logs/transcript.jsonl`（缺失时回退到
-  `transcript_full.jsonl`）。旧版日志或 checkpoint 步骤缺少 `model` 时，会以只读方式
-  从 `$AGY_HOME/conversations/<id>.db` 补全。
+  `transcript_full.jsonl`）以及只读的 `conversations/*.db`。直接读取
+  `conversations/*.db` 可补齐早期（10 月以前）会话、缺失的模型名及未刷盘步骤，
+  并按 `response_id` 对重叠步骤和分叉会话去重。
 - **Gemini CLI**：`$GEMINI_CLI_HOME`（默认 `~/.gemini`）下的
   `tmp/*/chats/**/*.json`（不含 `logs.json`）和 `tmp/*/chats/**/*.jsonl`；追加式
   `.jsonl` 中重复的消息 ID 会自动去重。

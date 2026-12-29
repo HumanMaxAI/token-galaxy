@@ -106,9 +106,10 @@ never include the version.
   `.jsonl.zstd` logs.
 - **Antigravity (`agy`)**: `brain/*/.system_generated/logs/transcript.jsonl`
   (falling back to `transcript_full.jsonl` when `transcript.jsonl` is absent)
-  under `$AGY_HOME` (default `~/.gemini/antigravity-cli`). When `model` is
-  omitted in older transcripts or checkpoint steps, the collector recovers it
-  read-only from `$AGY_HOME/conversations/<id>.db`.
+  and read-only `conversations/*.db` under `$AGY_HOME` (default
+  `~/.gemini/antigravity-cli`). Reading `conversations/*.db` recovers older
+  pre-October sessions, missing model names, and unflushed steps, deduplicating
+  overlapping steps and forked conversations by `response_id`.
 - **Gemini CLI**: `tmp/*/chats/**/*.json` (excluding `logs.json`) and
   `tmp/*/chats/**/*.jsonl` under `$GEMINI_CLI_HOME` (default `~/.gemini`).
   Duplicate message IDs in append-only `.jsonl` logs are deduplicated.
