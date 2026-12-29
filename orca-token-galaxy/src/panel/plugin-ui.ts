@@ -93,6 +93,7 @@ export function createPluginImportUi(context: AppContext): ImportUi {
     ['', 'Select…'],
     ['codex', 'Codex'],
     ['claude-code', 'Claude Code'],
+    ['agy', 'Antigravity'],
     ['other', 'Other…']
   ] as const) {
     const option = document.createElement('option')

@@ -2,8 +2,8 @@
 
 [English](README.md) | 简体中文
 
-Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness 和 Cursor 的 token 用量，
-生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
+Token Galaxy 把本机 Claude Code、Codex、DeepSeek Harness、Antigravity（`agy`）
+和 Cursor 的 token 用量，生成一个带 **Galaxy** 和 **Insights** 页面的离线自包含 HTML。
 
 ![Token Galaxy 独立页面的 Galaxy 视图](docs/screenshot.png)
 
@@ -85,6 +85,9 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
   `archived_sessions`，包括 `.jsonl` 和 `.jsonl.zst`。
 - **DeepSeek Harness**：`~/.dsh` 下的 `sessions`，包括 `.jsonl` 和
   `.jsonl.zstd`。
+- **Antigravity（`agy`）**：`$AGY_HOME`（默认 `~/.gemini/antigravity-cli`）下的
+  `brain/*/.system_generated/logs/transcript.jsonl`（缺失时回退到
+  `transcript_full.jsonl`）。
 
 两个可选参数用于读取导出文件：
 
@@ -107,7 +110,7 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
 
 HTML 以 `0600` 权限原子写入，写入失败时已有的旧页面保持完整。终端还会提示
 英文提醒 `The file contains your real usage and costs. Check before sharing.`。
-`scripts/` 里的五个脚本仍可用原有参数运行、输出不变，它们现在调用同一份
+`scripts/` 里的采集脚本仍可用原有参数运行、输出不变，它们调用同一份
 `token_galaxy` 代码。
 
 ## 隐私
@@ -167,7 +170,8 @@ python3 scripts/claude_usage.py --out claude_usage.json
 然后在面板里导入 `claude_usage.json`。`scripts/` 里的其他采集脚本也能生成可
 导入的 JSON：Codex 用 `python3 scripts/codex_usage.py --out codex_usage_export`
 （导入 `codex_usage_export/codex_usage.json`），DeepSeek Harness 用 `python3
-scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），Cursor 用
+scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），Antigravity
+（`agy`）用 `python3 scripts/agy_usage.py --out agy_usage.json`，Cursor 用
 `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
 cursor_usage.json`。运行这些脚本需要 Python 3.11 或更高版本。
 
@@ -211,7 +215,7 @@ orca plugin validate .
 - 用 `python3 tools/make-screenshot.py` 从虚构的 12 个月演示数据重新生成
   `docs/screenshot.png` 和 `docs/insights.png`（需要无窗口的 Chrome/Chromium
   和 Python Pillow）。
-- `scripts/` 里的五个脚本现在都是 `token_galaxy` 包的薄封装。
+- `scripts/` 里的采集脚本现在都是 `token_galaxy` 包的薄封装。
 
 ## 许可证
 

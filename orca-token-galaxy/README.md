@@ -36,9 +36,10 @@ Then import `claude_usage.json` in the panel. The other collectors in
 `scripts/` produce compatible JSON the same way: Codex with `python3
 scripts/codex_usage.py --out codex_usage_export` (import
 `codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
-scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`), and
-Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
-cursor_usage.json`. Python 3.11 or newer is required for the collectors.
+scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`),
+Antigravity (`agy`) with `python3 scripts/agy_usage.py --out agy_usage.json`,
+and Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv
+--out cursor_usage.json`. Python 3.11 or newer is required for the collectors.
 
 To update:
 
@@ -195,7 +196,9 @@ The panel follows the layout in `docs/design-prototype.html`:
   in the design keep the exact design RGB values; any other name gets a
   deterministic color derived from its own name. The prototype's screenshot
   URL parameters are not implemented.
-- `deepseek` is shown as **DeepSeek Harness** with a green agent color and
+- `deepseek` is shown as **DeepSeek Harness** with a green agent color,
+  `agy` as **Antigravity** with a teal agent color (with `gemini*` models
+  grouped under **Google** in Insights), and
   `cursor` as **Cursor** with a gray-purple agent color; models starting with
   `deepseek` use names such as **DeepSeek Flash**, **DeepSeek V4 Pro** and
   **DeepSeek V4 Flash** with distinct green-family colors.
@@ -277,12 +280,12 @@ Comparison notes (320 px and 900 px):
 Draw timing measured inside the headless browser for a full redraw
 (aggregation, geometry, canvas, labels, legend; no console logging):
 
-| Viewport | DPR | Galaxy | Classic |
-|---|---|---|---|
-| 900 px | 1x | 25.5–28.4 ms | 0.9–1.6 ms |
-| 900 px | 2x | 92.0–111.2 ms | 1.0–3.0 ms |
-| 320 px | 1x | 7.0–8.5 ms | 0.5–1.2 ms |
-| 320 px | 2x | 25.8–29.5 ms | 0.8–1.1 ms |
+| Viewport | DPR | Galaxy        | Classic    |
+| -------- | --- | ------------- | ---------- |
+| 900 px   | 1x  | 25.5–28.4 ms  | 0.9–1.6 ms |
+| 900 px   | 2x  | 92.0–111.2 ms | 1.0–3.0 ms |
+| 320 px   | 1x  | 7.0–8.5 ms    | 0.5–1.2 ms |
+| 320 px   | 2x  | 25.8–29.5 ms  | 0.8–1.1 ms |
 
 These are headless Chromium measurements on macOS (Linux and Windows are not
 tested yet), not a benchmark of the real Orca panel; they are reported as
@@ -290,9 +293,9 @@ measured.
 
 ## Usage scripts
 
-The four local usage collectors (`scripts/claude_usage.py`,
+The local usage collectors (`scripts/claude_usage.py`,
 `scripts/codex_usage.py`, `scripts/deepseek_usage.py`,
-`scripts/cursor_usage.py`) add a top-level `"active_hours"` array: sorted,
+`scripts/agy_usage.py`, `scripts/cursor_usage.py`) add a top-level `"active_hours"` array: sorted,
 deduplicated local `"YYYY-MM-DDTHH"` hours (in `--timezone`) for records that
 count toward usage. `scripts/deepseek_platform.py` adds a top-level `"spend"`
 array with monthly `{"month":"YYYY-MM","usd","tokens"}`: USD `cost` values from

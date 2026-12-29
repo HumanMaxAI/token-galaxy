@@ -108,6 +108,7 @@ export function displayAgentName(agent: string): string {
   if (key === 'claude-code' || key === 'claude code') return 'Claude Code'
   if (key === 'codex') return 'Codex'
   if (key === 'deepseek' || key === 'deepseek harness') return 'DeepSeek Harness'
+  if (key === 'agy' || key === 'antigravity' || key === 'antigravity cli') return 'Antigravity'
   if (key === 'cursor') return 'Cursor'
   return agent
 }

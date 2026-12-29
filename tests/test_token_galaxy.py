@@ -144,6 +144,52 @@ DSH_LINES = [
     },
 ]
 
+AGY_LINES = [
+    {
+        "step_index": 0,
+        "source": "USER",
+        "type": "USER_INPUT",
+        "status": "DONE",
+        "created_at": "2026-04-05T10:00:00Z",
+        "content": "SECRET_AGY_CONTENT",
+    },
+    {
+        "step_index": 1,
+        "source": "MODEL",
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-04-05T10:00:05Z",
+        "model": "gemini-4-neon-high",
+        "input_tokens": 100,
+        "cache_read_tokens": 50,
+        "output_tokens": 30,
+        "thinking": "SECRET_AGY_THINKING",
+        "tool_calls": [{"name": "read_file"}],
+    },
+    {
+        "step_index": 2,
+        "source": "SYSTEM",
+        "type": "CHECKPOINT",
+        "status": "DONE",
+        "created_at": "2026-04-06T11:00:00Z",
+        "input_tokens": 80,
+        "cache_read_tokens": 40,
+        "output_tokens": 20,
+        "content": "SECRET_AGY_CHECKPOINT",
+    },
+    {
+        "step_index": 3,
+        "source": "MODEL",
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-04-06T12:00:00Z",
+        "model": "claude-opus-5-5-high",
+        "input_tokens": 60,
+        "cache_read_tokens": 20,
+        "output_tokens": 10,
+    },
+]
+
 CURSOR_CSV = (
     "Date,Model,Total Tokens,Input (w/ Cache Write),Input (w/o Cache Write),Cache Read,Output Tokens\n"
     "2026-04-05,claude-4.6-opus,1000,100,200,300,400\n"
@@ -182,6 +228,21 @@ def add_codex(home: Path) -> None:
 
 def add_dsh(home: Path) -> None:
     write_lines(home / ".dsh" / "sessions" / "sub" / "a.jsonl", DSH_LINES)
+
+
+def add_agy(home: Path, conv_id: str = "conv-secret-1", name: str = "transcript.jsonl") -> Path:
+    path = (
+        home
+        / ".gemini"
+        / "antigravity-cli"
+        / "brain"
+        / conv_id
+        / ".system_generated"
+        / "logs"
+        / name
+    )
+    write_lines(path, AGY_LINES)
+    return path
 
 
 def clean_env(home: Path, path: str | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -257,6 +318,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertIn("Claude Code: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Codex: not found, skipped", result.stdout)
         self.assertIn("DeepSeek Harness: not found, skipped", result.stdout)
+        self.assertIn("Antigravity: not found, skipped", result.stdout)
         self.assertIn(
             "The file contains your real usage and costs. Check before sharing.",
             result.stdout,
@@ -306,12 +368,13 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(existing.read_text(encoding="utf-8"), "OLD")
-        for name in ("Claude Code", "Codex", "DeepSeek Harness"):
+        for name in ("Claude Code", "Codex", "DeepSeek Harness", "Antigravity"):
             self.assertIn(name, result.stdout)
         self.assertIn("searched", result.stderr)
         self.assertIn("Claude Code", result.stderr)
         self.assertIn("Codex", result.stderr)
         self.assertIn("DeepSeek Harness", result.stderr)
+        self.assertIn("Antigravity", result.stderr)
         self.assertIn("No file was written", result.stderr)
 
         empty_cwd = self.root / "empty-cwd"
@@ -383,6 +446,7 @@ class StandaloneCliTests(unittest.TestCase):
         add_claude(self.home)
         add_codex(self.home)
         add_dsh(self.home)
+        add_agy(self.home)
         cursor_csv = self.root / "cursor.csv"
         cursor_csv.write_text(CURSOR_CSV, encoding="utf-8")
         export_dir = self.root / "export"
@@ -411,6 +475,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Claude Code: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Codex: 2026-04-05..2026-04-06, total 240 tokens", result.stdout)
+        self.assertIn("Antigravity: 2026-04-05..2026-04-06, total 410 tokens", result.stdout)
         self.assertIn("DeepSeek platform: 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("DeepSeek (combined): 2026-04-05..2026-04-06, total 400 tokens", result.stdout)
         self.assertIn("Cursor: 2026-04-04..2026-04-05, total 2500 tokens", result.stdout)
@@ -420,17 +485,28 @@ class StandaloneCliTests(unittest.TestCase):
             for source in payload["dataset"]["sources"]
         }
         self.assertEqual(
-            totals, {"claude-code": 400, "codex": 240, "deepseek": 400, "cursor": 2500}
+            totals,
+            {
+                "claude-code": 400,
+                "codex": 240,
+                "deepseek": 400,
+                "agy": 410,
+                "cursor": 2500,
+            },
         )
         insights = payload["insights"]
         self.assertEqual(insights["spend"], [{"month": "2026-04", "usd": 3.75, "tokens": 400}])
         self.assertEqual(
             [tool["agent"] for tool in insights["tools"]],
-            ["Claude Code", "Codex", "DeepSeek Harness"],
+            ["Claude Code", "Codex", "DeepSeek Harness", "Antigravity"],
         )
         self.assertEqual(
             insights["tools"][0],
             {"agent": "Claude Code", "input": 340, "cached": 100, "output": 60, "calls": 2},
+        )
+        self.assertEqual(
+            insights["tools"][3],
+            {"agent": "Antigravity", "input": 350, "cached": 110, "output": 60, "calls": 3},
         )
         self.assertGreater(sum(sum(row) for row in insights["hours"]), 0)
 
@@ -463,6 +539,147 @@ class StandaloneCliTests(unittest.TestCase):
         )
         self.assertEqual(bad.returncode, 2)
         self.assertIn("invalid timezone", bad.stderr)
+
+    def test_agy_privacy_env_override_fallback_dedup_and_symlinks(self) -> None:
+        from token_galaxy import agy as agy_mod
+        from zoneinfo import ZoneInfo
+
+        # Privacy and AGY_HOME override.
+        custom_home = self.root / "custom-agy"
+        logs_dir = custom_home / "brain" / "conv-secret-1" / ".system_generated" / "logs"
+        write_lines(logs_dir / "transcript.jsonl", AGY_LINES)
+        # transcript_full.jsonl alongside transcript.jsonl must NOT be double-counted.
+        write_lines(logs_dir / "transcript_full.jsonl", AGY_LINES)
+
+        # Fallback conversation with ONLY transcript_full.jsonl and duplicate response_id.
+        fallback_logs = (
+            custom_home / "brain" / "conv-secret-2" / ".system_generated" / "logs"
+        )
+        write_lines(
+            fallback_logs / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-04-07T08:00:00Z",
+                    "model": "gemini-4-hydrogen-high",
+                    "input_tokens": 100,
+                    "cache_read_tokens": 50,
+                    "output_tokens": 10,
+                    "response_id": "resp-shared-1",
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-04-07T08:00:05Z",
+                    "model": "gemini-4-hydrogen-high",
+                    "input_tokens": 200,
+                    "cache_read_tokens": 50,
+                    "output_tokens": 20,
+                    "response_id": "resp-unique-2",
+                },
+            ],
+        )
+
+        # Third conversation with the same response_id (larger snapshot wins) and
+        # same step_index duplicate inside the same conversation.
+        dup_logs = (
+            custom_home / "brain" / "conv-secret-3" / ".system_generated" / "logs"
+        )
+        write_lines(
+            dup_logs / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-04-07T08:00:00Z",
+                    "model": "gemini-4-hydrogen-high",
+                    "input_tokens": 120,
+                    "cache_read_tokens": 60,
+                    "output_tokens": 20,
+                    "response_id": "resp-shared-1",
+                },
+                {
+                    "step_index": 5,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-04-08T09:00:00Z",
+                    "model": "gemini-4-neon-high",
+                    "input_tokens": 50,
+                    "cache_read_tokens": 0,
+                    "output_tokens": 10,
+                },
+                {
+                    "step_index": 5,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-04-08T09:00:00Z",
+                    "model": "gemini-4-neon-high",
+                    "input_tokens": 80,
+                    "cache_read_tokens": 20,
+                    "output_tokens": 15,
+                },
+            ],
+        )
+
+        # Symlinked transcript and symlinked conversation dir must be ignored.
+        outside = self.root / "outside-agy.jsonl"
+        write_lines(outside, [AGY_LINES[1]])
+        sym_logs = custom_home / "brain" / "conv-sym-file" / ".system_generated" / "logs"
+        sym_logs.mkdir(parents=True)
+        (sym_logs / "transcript.jsonl").symlink_to(outside)
+        outside_conv = self.root / "outside-conv"
+        write_lines(
+            outside_conv / ".system_generated" / "logs" / "transcript.jsonl",
+            [AGY_LINES[1]],
+        )
+        (custom_home / "brain" / "conv-sym-dir").symlink_to(outside_conv)
+
+        # Expected total:
+        # conv-secret-1: (100+50+30) + (80+40+20) + (60+20+10) = 180 + 140 + 90 = 410
+        # resp-shared-1 (larger wins): 120+60+20 = 200
+        # resp-unique-2: 200+50+20 = 270
+        # step 5 (larger wins): 80+20+15 = 115
+        # Total = 995
+        out = self.root / "agy.html"
+        result = run_cli(
+            self.home,
+            ["--out", str(out), "--no-open", "--timezone", "UTC"],
+            extra_env={"AGY_HOME": str(custom_home)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Antigravity: 2026-04-05..2026-04-08, total 995 tokens", result.stdout)
+        text = out.read_text(encoding="utf-8")
+        for secret in (
+            "SECRET_AGY_CONTENT",
+            "SECRET_AGY_THINKING",
+            "SECRET_AGY_CHECKPOINT",
+            "conv-secret-1",
+            "conv-secret-2",
+            "resp-shared-1",
+        ):
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret, result.stdout)
+
+        _, payload = embedded_payload(text)
+        source = payload["dataset"]["sources"][0]
+        self.assertEqual(source["agent"], "agy")
+        self.assertEqual(sum(r["totalTokens"] for r in source["rows"]), 995)
+
+        # Symlinked brain root itself is also ignored.
+        sym_brain = self.root / "sym-brain"
+        sym_brain.symlink_to(custom_home / "brain")
+        rows, stats = agy_mod.collect([sym_brain], ZoneInfo("UTC"))
+        self.assertEqual(rows, [])
+        self.assertEqual(stats["files_found"], 0)
 
     def test_default_timezone_uses_system_timezone(self) -> None:
         add_claude(self.home)
@@ -535,6 +752,17 @@ class StandaloneCliTests(unittest.TestCase):
                 "message": {"source": {"model": "deepseek-flash"}},
             },
         }
+        valid_agy = {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-01-01T00:00:00Z",
+            "model": "gemini-4-neon-high",
+            "input_tokens": 1000,
+            "cache_read_tokens": 0,
+            "output_tokens": 0,
+        }
         truncated = '{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"usage":{"input_tokens":'
         garbage = "not json at all"
         cases = [
@@ -558,6 +786,30 @@ class StandaloneCliTests(unittest.TestCase):
                     home / ".dsh" / "sessions" / "s.jsonl", [valid_dsh]
                 ),
                 lambda home: home / ".dsh" / "sessions" / "s.jsonl",
+            ),
+            (
+                "Antigravity",
+                lambda home: write_lines(
+                    home
+                    / ".gemini"
+                    / "antigravity-cli"
+                    / "brain"
+                    / "c1"
+                    / ".system_generated"
+                    / "logs"
+                    / "transcript.jsonl",
+                    [valid_agy],
+                ),
+                lambda home: (
+                    home
+                    / ".gemini"
+                    / "antigravity-cli"
+                    / "brain"
+                    / "c1"
+                    / ".system_generated"
+                    / "logs"
+                    / "transcript.jsonl"
+                ),
             ),
         ]
         for index, (source, setup, path_getter) in enumerate(cases):
@@ -837,7 +1089,7 @@ class StandaloneCliTests(unittest.TestCase):
         self.assertNotIn("Traceback", cost_result.stderr)
 
     def test_unreadable_local_files_are_skipped_with_warnings(self) -> None:
-        for index, source in enumerate(("Claude Code", "Codex", "DeepSeek Harness")):
+        for index, source in enumerate(("Claude Code", "Codex", "DeepSeek Harness", "Antigravity")):
             home = self.root / f"unreadable-{index}"
             good = home / f"good-{index}"
             bad = home / f"bad-{index}"
@@ -849,10 +1101,32 @@ class StandaloneCliTests(unittest.TestCase):
                 good = home / ".codex" / "sessions" / "good.jsonl"
                 bad = home / ".codex" / "sessions" / "bad.jsonl"
                 lines = CODEX_LINES
-            else:
+            elif source == "DeepSeek Harness":
                 good = home / ".dsh" / "sessions" / "good.jsonl"
                 bad = home / ".dsh" / "sessions" / "bad.jsonl"
                 lines = [DSH_LINES[0]]
+            else:
+                good = (
+                    home
+                    / ".gemini"
+                    / "antigravity-cli"
+                    / "brain"
+                    / "good"
+                    / ".system_generated"
+                    / "logs"
+                    / "transcript.jsonl"
+                )
+                bad = (
+                    home
+                    / ".gemini"
+                    / "antigravity-cli"
+                    / "brain"
+                    / "bad"
+                    / ".system_generated"
+                    / "logs"
+                    / "transcript.jsonl"
+                )
+                lines = [AGY_LINES[1]]
             write_lines(good, lines)
             write_lines(bad, lines)
             bad.chmod(0)
@@ -2754,9 +3028,14 @@ class ScriptWrapperTests(unittest.TestCase):
         claude_home = self.root / "claude-home"
         codex_home = self.root / "codex-home"
         dsh_home = self.root / "dsh-home"
+        agy_home = self.root / "agy-home"
         write_lines(claude_home / "projects" / "p" / "s.jsonl", CLAUDE_LINES)
         write_lines(codex_home / "sessions" / "a.jsonl", CODEX_LINES)
         write_lines(dsh_home / "sessions" / "a.jsonl", DSH_LINES)
+        write_lines(
+            agy_home / "brain" / "conv-secret-1" / ".system_generated" / "logs" / "transcript.jsonl",
+            AGY_LINES,
+        )
         cursor_csv = self.root / "cursor.csv"
         cursor_csv.write_text(CURSOR_CSV, encoding="utf-8")
         export_dir = self.root / "export"
@@ -2843,6 +3122,23 @@ class ScriptWrapperTests(unittest.TestCase):
         self.assertEqual(
             all_report["spend"], [{"month": "2026-04", "usd": 3.75, "tokens": 400}]
         )
+
+        r = run_script(
+            "agy_usage.py",
+            ["--agy-home", str(agy_home), "--out", "agy_usage.json", "--timezone", "UTC"],
+            self.home,
+            cwd=work,
+            path=self.path,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        agy_report = json.loads((work / "agy_usage.json").read_text(encoding="utf-8"))
+        self.assertEqual(agy_report["agent"], "agy")
+        self.assertEqual(agy_report["summary"]["total_tokens"], 410)
+        self.assertEqual(agy_report["summary"]["input_tokens"], 350)
+        self.assertEqual(agy_report["summary"]["cached_input_tokens"], 110)
+        self.assertEqual(agy_report["summary"]["output_tokens"], 60)
+        self.assertEqual(len(agy_report["active_hours"]), 3)
+        self.assertEqual(stat.S_IMODE((work / "agy_usage.json").stat().st_mode), 0o600)
 
 
 if __name__ == "__main__":

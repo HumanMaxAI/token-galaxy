@@ -67,6 +67,7 @@ describe('insights model classification and formatting', () => {
     assert.equal(labForModel('claude-sonnet-4-6'), 'Anthropic')
     assert.equal(labForModel('gpt-6.1-sol'), 'OpenAI')
     assert.equal(labForModel('codex-auto-review'), 'OpenAI')
+    assert.equal(labForModel('gemini-4-neon-high'), 'Google')
     assert.equal(labForModel('deepseek-flash'), 'DeepSeek')
     assert.equal(labForModel('grok-4.7'), 'xAI')
     assert.equal(labForModel('cursor-auto'), 'Cursor')
@@ -76,6 +77,7 @@ describe('insights model classification and formatting', () => {
     assert.equal(LAB_COLORS.DeepSeek, '#00a888')
     assert.equal(LAB_COLORS.Anthropic, '#e76624')
     assert.equal(LAB_COLORS.OpenAI, '#338ced')
+    assert.equal(LAB_COLORS.Google, '#45b8c9')
     // Half-lives adds Z.ai for GLM while Kimi stays Other; other charts keep labs.
     assert.equal(halfLifeVendorForModel('glm-5.3'), 'Z.ai')
     assert.equal(halfLifeVendorForModel('GLM-5'), 'Z.ai')
