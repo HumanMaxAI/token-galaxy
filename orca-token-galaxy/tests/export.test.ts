@@ -20,7 +20,10 @@ import {
   fitInsightLabelFontSize,
   insightsTotalItems,
   layoutInsightsExport,
-  layoutInsightsLegend
+  layoutInsightsLegend,
+  modelHalfLivesLegendEntries,
+  weeklyChampionMarkerCenters,
+  weeklyChampionsLegendEntries
 } from '../src/export/insights-image'
 import {
   DEFAULT_EXPORT_LIMITS,
@@ -321,10 +324,12 @@ describe('Galaxy export spec', () => {
 })
 
 describe('Insights export layout', () => {
-  test('full data produces all nine sections in exact order at 1200 CSS px @ 2x', () => {
+  test('full data produces all ten sections in exact order at 1200 CSS px @ 2x', () => {
     const report = computeInsightsReport(insightPoints, fullInsightsJson())
     assert.equal(report.hasUsage, true)
-    assert.equal(countInsightsSections(report), 9)
+    assert.equal(countInsightsSections(report), 10)
+    assert.equal(INSIGHTS_SECTION_ORDER.length, 10)
+    assert.ok(!(INSIGHTS_SECTION_ORDER as readonly string[]).includes('turnover'))
     const layout = layoutInsightsExport(report, estimateInsightsMeasure)
     assert.equal(layout.cssWidth, INSIGHTS_EXPORT_WIDTH_CSS)
     assert.equal(layout.pixelWidth, 2400)
@@ -350,13 +355,15 @@ describe('Insights export layout', () => {
     const totals = byId.get('totals')
     const top = byId.get('top-models')
     const share = byId.get('share-lab')
-    const turnover = byId.get('turnover')
+    const weekly = byId.get('weekly-champions')
+    const half = byId.get('model-half-lives')
     const openWeight = byId.get('open-weight')
     const staying = byId.get('staying-power')
     const bill = byId.get('bill')
     const rhythm = byId.get('rhythm')
     const tools = byId.get('tools')
-    assert.ok(totals && top && share && turnover && openWeight && staying && bill && rhythm && tools)
+    assert.ok(totals && top && share && weekly && half && openWeight && staying && bill && rhythm && tools)
+    assert.equal(byId.has('turnover' as never), false)
 
     assert.equal(totals.x, 16)
     assert.equal(totals.width, 1168)
@@ -372,34 +379,69 @@ describe('Insights export layout', () => {
     assert.equal(share.width, 1168)
     assert.ok(Math.abs(share.intrinsicHeight - 295.6) < 0.001)
 
-    assert.equal(turnover.wide, false)
-    assert.equal(turnover.x, 16)
-    assert.equal(turnover.width, 578)
-    assert.equal(openWeight.x, 606)
-    assert.equal(openWeight.width, 578)
-    assert.equal(turnover.y, openWeight.y)
-    assert.equal(turnover.height, share.height)
-    assert.equal(openWeight.height, share.height)
-    assert.equal(openWeight.intrinsicHeight, 28 + 49.25 + 170 + 5 + 11 * 1.45)
+    assert.equal(weekly.wide, true)
+    assert.equal(weekly.x, 16)
+    assert.equal(weekly.width, 1168)
+    assert.equal(weekly.title, 'Weekly champions')
+    assert.equal(weekly.subtitle, 'Jan 5 – Jul 12, 2026 · 27 weeks')
+    assert.ok(Math.abs(weekly.y - (share.y + share.height + 12)) < 0.001)
+    assert.ok(
+      Math.abs(
+        weekly.intrinsicHeight -
+          (28 + 49.25 + 190 + 5 + 11 * 1.45 + 10 + 12 * 1.45)
+      ) < 0.001
+    )
 
-    assert.equal(staying.x, 16)
-    assert.equal(bill.x, 606)
-    assert.equal(staying.y, bill.y)
+    assert.equal(half.wide, true)
+    assert.equal(half.x, 16)
+    assert.equal(half.width, 1168)
+    assert.equal(half.title, 'Model half-lives')
+    assert.equal(half.subtitle, 'Weekly token share · Jan 5 – Jul 12, 2026')
+    assert.ok(Math.abs(half.y - (weekly.y + weekly.height + 12)) < 0.001)
+    assert.ok(
+      Math.abs(
+        half.intrinsicHeight -
+          (28 + 49.25 + 12 * 1.45 + 16 + 3 * 42 + 22)
+      ) < 0.001
+    )
+
+    assert.equal(openWeight.wide, false)
+    assert.equal(openWeight.x, 16)
+    assert.equal(openWeight.width, 578)
+    assert.equal(staying.wide, false)
+    assert.equal(staying.x, 606)
     assert.equal(staying.width, 578)
+    assert.equal(openWeight.y, staying.y)
+    assert.ok(Math.abs(openWeight.y - (half.y + half.height + 12)) < 0.001)
+    assert.equal(openWeight.height, staying.height)
+    assert.ok(Math.abs(openWeight.intrinsicHeight - (28 + 49.25 + 170 + 5 + 11 * 1.45)) < 0.001)
+    assert.ok(Math.abs(staying.intrinsicHeight - (28 + 49.25 + 3 * 21)) < 0.001)
+
+    assert.equal(bill.wide, false)
+    assert.equal(bill.x, 16)
     assert.equal(bill.width, 578)
-    assert.equal(staying.height, bill.height)
-    assert.equal(staying.intrinsicHeight, 28 + 49.25 + 3 * 21)
-    assert.equal(bill.intrinsicHeight, openWeight.intrinsicHeight)
+    assert.ok(Math.abs(bill.y - (openWeight.y + openWeight.height + 12)) < 0.001)
+    assert.ok(Math.abs(bill.intrinsicHeight - openWeight.intrinsicHeight) < 0.001)
 
     assert.equal(rhythm.wide, true)
     assert.equal(rhythm.x, 16)
     assert.equal(rhythm.width, 1168)
+    assert.ok(Math.abs(rhythm.y - (bill.y + bill.height + 12)) < 0.001)
     assert.ok(Math.abs(rhythm.intrinsicHeight - 260.6) < 0.001)
 
     assert.equal(tools.wide, true)
     assert.equal(tools.x, 16)
     assert.equal(tools.width, 1168)
+    assert.ok(Math.abs(tools.y - (rhythm.y + rhythm.height + 12)) < 0.001)
     assert.ok(Math.abs(tools.intrinsicHeight - (28 + 49.25 + 23.4 + 2 * 32.4)) < 0.001)
+
+    // New legends include every champion/lab and the one-source key when present.
+    const weeklyLegend = weeklyChampionsLegendEntries(report.weeklyChampions!)
+    assert.deepEqual(weeklyLegend.map((entry) => entry.label), ['Opus 4.7', 'DeepSeek V4 Flash'])
+    assert.ok(weeklyLegend.every((entry) => entry.shape === 'dot'))
+    const halfLegend = modelHalfLivesLegendEntries(report.modelHalfLives!)
+    assert.deepEqual(halfLegend.map((entry) => entry.label), ['DeepSeek', 'Anthropic', 'OpenAI'])
+    assert.ok(halfLegend.every((entry) => entry.shape === 'dot'))
 
     // No overlaps, all cards inside the padding box, consistent grid gaps.
     for (let i = 0; i < layout.cards.length; i++) {
@@ -411,22 +453,20 @@ describe('Insights export layout', () => {
         assert.ok(!rectsOverlap(card, layout.cards[j]), `${card.id} overlaps ${layout.cards[j].id}`)
       }
     }
-    assert.equal(openWeight.x - (turnover.x + turnover.width), 12)
-    assert.equal(bill.x - (staying.x + staying.width), 12)
-    assert.ok(Math.abs(openWeight.y - (share.y + share.height) - 12) < 0.001)
-    assert.ok(Math.abs(rhythm.y - (staying.y + staying.height) - 12) < 0.001)
+    assert.equal(staying.x - (openWeight.x + openWeight.width), 12)
     assert.ok(Math.abs(tools.y - (rhythm.y + rhythm.height) - 12) < 0.001)
   })
 
   test('optional sections are omitted and the grid closes gaps without overlaps', () => {
     const report = computeInsightsReport(insightPoints)
-    assert.equal(countInsightsSections(report), 6)
+    assert.equal(countInsightsSections(report), 7)
     const layout = layoutInsightsExport(report, estimateInsightsMeasure)
     assert.deepEqual(layout.sections, [
       'totals',
       'top-models',
       'share-lab',
-      'turnover',
+      'weekly-champions',
+      'model-half-lives',
       'open-weight',
       'staying-power'
     ])
@@ -436,17 +476,108 @@ describe('Insights export layout', () => {
     )
     assert.ok(layout.cssHeight < full.cssHeight)
     const staying = layout.cards.find((card) => card.id === 'staying-power')
-    assert.ok(staying)
-    assert.equal(staying.x, 16)
     const openWeight = layout.cards.find((card) => card.id === 'open-weight')
-    const turnover = layout.cards.find((card) => card.id === 'turnover')
-    assert.ok(openWeight && turnover)
-    assert.equal(staying.y, turnover.y + openWeight.height + 12)
+    const half = layout.cards.find((card) => card.id === 'model-half-lives')
+    assert.ok(staying && openWeight && half)
+    assert.equal(staying.x, 606)
+    assert.equal(openWeight.x, 16)
+    assert.equal(openWeight.y, half.y + half.height + 12)
+    assert.equal(staying.y, openWeight.y)
     for (let i = 0; i < layout.cards.length; i++) {
       for (let j = i + 1; j < layout.cards.length; j++) {
         assert.ok(!rectsOverlap(layout.cards[i], layout.cards[j]))
       }
     }
+  })
+
+  test('new chart legends keep the One source shapes and half-lives expands to 25 rows', () => {
+    const gapPoints: InsightPoint[] = [
+      { date: '2026-01-05', model: 'gpt-synth-a', totalTokens: 100, agent: 'codex', sourceId: 's1' },
+      { date: '2026-01-12', model: 'deepseek-synth-b', totalTokens: 50, agent: 'deepseek', sourceId: 's2' }
+    ]
+    const gapReport = computeInsightsReport(gapPoints)
+    const weeklyLegend = weeklyChampionsLegendEntries(gapReport.weeklyChampions!)
+    assert.equal(weeklyLegend[weeklyLegend.length - 1].shape, 'one-source')
+    assert.equal(weeklyLegend[weeklyLegend.length - 1].label, 'One source')
+    const halfLegend = modelHalfLivesLegendEntries(gapReport.modelHalfLives!)
+    assert.equal(halfLegend[halfLegend.length - 1].shape, 'one-source-square')
+    assert.equal(halfLegend[halfLegend.length - 1].label, 'One source')
+    const gapLayout = layoutInsightsExport(gapReport, estimateInsightsMeasure)
+    const gapHalf = gapLayout.cards.find((card) => card.id === 'model-half-lives')
+    assert.ok(gapHalf)
+    assert.ok(gapHalf!.subtitle?.includes('Weekly token share'))
+
+    const manyPoints: InsightPoint[] = []
+    for (let index = 1; index <= 27; index++) {
+      manyPoints.push({
+        date: '2026-01-05',
+        model: `m${String(index).padStart(2, '0')}`,
+        totalTokens: index <= 25 ? 100 : 50,
+        agent: index % 2 === 0 ? 'codex' : 'deepseek',
+        sourceId: index % 2 === 0 ? 's1' : 's2'
+      })
+    }
+    const manyReport = computeInsightsReport(manyPoints)
+    assert.equal(manyReport.modelHalfLives?.rows.length, 25)
+    assert.equal(manyReport.modelHalfLives?.totalModels, 27)
+    const manyLayout = layoutInsightsExport(manyReport, estimateInsightsMeasure)
+    const manyHalf = manyLayout.cards.find((card) => card.id === 'model-half-lives')
+    assert.ok(manyHalf)
+    assert.ok(
+      Math.abs(
+        manyHalf!.intrinsicHeight -
+          (28 + 49.25 + 12 * 1.45 + 16 + 25 * 42 + 22)
+      ) < 0.001
+    )
+    assert.ok(manyLayout.cssHeight > 1200)
+  })
+
+  test('half-lives export legend uses Z.ai purple and keeps Kimi in Other', () => {
+    const report = computeInsightsReport([
+      { date: '2026-05-04', model: 'glm-5.3', totalTokens: 9886 },
+      { date: '2026-05-04', model: 'kimi-k2', totalTokens: 114 }
+    ])
+    assert.ok(report.modelHalfLives)
+    assert.deepEqual(
+      modelHalfLivesLegendEntries(report.modelHalfLives!).map((entry) => [
+        entry.label,
+        entry.color,
+        entry.shape
+      ]),
+      [
+        ['Z.ai', '#9887ef', 'dot'],
+        ['Other', '#7d8190', 'dot']
+      ]
+    )
+    const weekly = report.weeklyChampions
+    assert.equal(weekly?.weeks[0].champions[0].shareLabel, '98.9%')
+  })
+
+  test('single-source tie weeks place one export marker at each champion bar center', () => {
+    const report = computeInsightsReport([
+      { date: '2026-04-06', model: 'gpt-tie-a', totalTokens: 50, agent: 'codex', sourceId: 's1' },
+      { date: '2026-04-06', model: 'gpt-tie-b', totalTokens: 50, agent: 'codex', sourceId: 's1' },
+      { date: '2026-04-13', model: 'deepseek-other', totalTokens: 10, agent: 'deepseek', sourceId: 's2' },
+      { date: '2026-04-20', model: 'gpt-tie-a', totalTokens: 0, agent: 'codex', sourceId: 's1' }
+    ])
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weeks.length, 3)
+    assert.equal(weekly.weeks[0].singleSource, true)
+    assert.equal(weekly.weeks[0].champions.length, 2)
+    const colX = 30
+    const colWidth = 568
+    const tieCenters = weeklyChampionMarkerCenters(weekly.weeks[0], colX, colWidth)
+    assert.equal(tieCenters.length, 2)
+    // Two side-by-side bars with a 2px gap, each centered in its own half.
+    assert.ok(Math.abs(tieCenters[0] - (colX + (colWidth - 2) / 4)) < 1e-9)
+    assert.ok(Math.abs(tieCenters[1] - (colX + (colWidth + 2) / 2 + (colWidth - 2) / 4)) < 1e-9)
+    assert.notEqual(tieCenters[0], tieCenters[1])
+    // A single champion keeps one marker at the column center.
+    assert.deepEqual(weeklyChampionMarkerCenters(weekly.weeks[1], colX, colWidth), [colX + colWidth / 2])
+    // A recorded zero week has no champion bars and keeps one centered marker.
+    assert.deepEqual(weeklyChampionMarkerCenters(weekly.weeks[2], colX, colWidth), [colX + colWidth / 2])
   })
 
   test('totals values, section count and pixel size stay tied to the report', () => {

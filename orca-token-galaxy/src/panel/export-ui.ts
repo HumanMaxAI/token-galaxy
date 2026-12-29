@@ -18,6 +18,7 @@ import {
 } from '../export/galaxy-image'
 import {
   INSIGHTS_EXPORT_WIDTH_CSS,
+  INSIGHTS_SECTION_ORDER,
   countInsightsSections,
   createCanvasInsightsMeasure,
   drawInsightsExport,
@@ -449,7 +450,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
     dims: { width: number; height: number }
   ): void {
     metaSize.textContent = `${dims.width} × ${dims.height} px`
-    metaSections.textContent = `${countInsightsSections(report)} / 9`
+    metaSections.textContent = `${countInsightsSections(report)} / ${INSIGHTS_SECTION_ORDER.length}`
     limitLine.className = 'tg-export-limit-ok'
     limitLine.textContent = `✓ Within limit · ${formatMegapixels(dims)} · ${formatExportLimits(limits)}`
     overlay.dataset.width = String(dims.width)
@@ -569,7 +570,11 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
         const model = options.getModel()
         const effectiveInsights =
           model.insights ?? options.insightsFallback?.() ?? null
-        const report = computeInsightsReport(toUsagePoints(model.dataset), effectiveInsights)
+        const report = computeInsightsReport(
+          toUsagePoints(model.dataset),
+          effectiveInsights,
+          model.dataset.sources
+        )
         if (!report.hasUsage) throw new Error('There is no usage data to export.')
         const measure = createCanvasInsightsMeasure(fontFamily)
         const nextLayout = layoutInsightsExport(report, measure)

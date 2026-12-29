@@ -1,13 +1,18 @@
 import { assert, describe, test } from 'orca/testing'
 import {
+  HALF_LIFE_VENDOR_COLORS,
   LAB_COLORS,
   computeInsightsReport,
+  formatChampionShare,
+  formatHalfLifeShare,
   formatShareLabel,
+  halfLifeVendorForModel,
   isOpenWeightModel,
   labForModel,
   parseInsightsExtra,
   prettifyStayingModel,
-  type InsightPoint
+  type InsightPoint,
+  type InsightSourceMeta
 } from '../src/data/insights'
 import {
   DEFAULT_BUNDLE_STORAGE_KEY,
@@ -71,6 +76,14 @@ describe('insights model classification and formatting', () => {
     assert.equal(LAB_COLORS.DeepSeek, '#00a888')
     assert.equal(LAB_COLORS.Anthropic, '#e76624')
     assert.equal(LAB_COLORS.OpenAI, '#338ced')
+    // Half-lives adds Z.ai for GLM while Kimi stays Other; other charts keep labs.
+    assert.equal(halfLifeVendorForModel('glm-5.3'), 'Z.ai')
+    assert.equal(halfLifeVendorForModel('GLM-5'), 'Z.ai')
+    assert.equal(halfLifeVendorForModel('kimi-k2'), 'Other')
+    assert.equal(HALF_LIFE_VENDOR_COLORS['Z.ai'], '#9887ef')
+    assert.equal(HALF_LIFE_VENDOR_COLORS.Other, '#7d8190')
+    assert.equal(labForModel('glm-5.3'), 'Other')
+    assert.equal(labForModel('kimi-k2'), 'Other')
   })
 
   test('open-weight models and staying-power names follow the prototype', () => {
@@ -86,7 +99,7 @@ describe('insights model classification and formatting', () => {
 })
 
 describe('insights dataset blocks', () => {
-  test('the task example gives the expected shares, open-weight share and turnover', () => {
+  test('the task example gives the expected shares and open-weight share', () => {
     const report = computeInsightsReport(examplePoints)
     assert.equal(report.hasUsage, true)
     assert.equal(report.totals?.totalTokens, 200)
@@ -127,17 +140,9 @@ describe('insights dataset blocks', () => {
     assert.equal(open.points[1].valueLabel, '90%')
     assert.ok(open.points[1].tooltip.includes('Jul\n90%'))
 
-    const turnover = report.turnover
-    assert.ok(turnover)
-    if (!turnover) return
-    assert.deepEqual(turnover.series.map((series) => series.label), ['Q4', 'Q3', 'Q2', 'Q1'])
-    assert.deepEqual(
-      turnover.bars[1].segments.map((segment) => [segment.label, segment.share]),
-      [
-        ['Q3', 0.9],
-        ['Q1', 0.1]
-      ]
-    )
+    assert.equal((report as unknown as Record<string, unknown>).turnover, undefined)
+    assert.ok(report.weeklyChampions)
+    assert.ok(report.modelHalfLives)
   })
 
   test('missing months are not invented and staying power counts >=1% weeks', () => {
@@ -177,7 +182,7 @@ describe('insights dataset blocks', () => {
     )
   })
 
-  test('cross-year months and quarters keep the year and never merge', () => {
+  test('cross-year months keep the year and never merge', () => {
     const report = computeInsightsReport(
       points([
         ['2026-01-05', 'claude-opus-4-5', 60],
@@ -188,23 +193,6 @@ describe('insights dataset blocks', () => {
     )
     assert.deepEqual(report.shareByLab?.labels, ['Jan 2026', 'Jan 2027'])
     assert.deepEqual(report.openWeight?.labels, ['Jan 2026', 'Jan 2027'])
-    const turnover = report.turnover
-    assert.ok(turnover)
-    if (!turnover) return
-    const labels = turnover.series.map((series) => series.label)
-    assert.ok(labels.includes('Q1 2026'))
-    assert.ok(labels.includes('Q1 2027'))
-    assert.notEqual(
-      turnover.series.find((series) => series.label === 'Q1 2026')?.key,
-      turnover.series.find((series) => series.label === 'Q1 2027')?.key
-    )
-    assert.deepEqual(
-      turnover.bars[1].segments.map((segment) => [segment.label, segment.share]),
-      [
-        ['Q1 2027', 0.9],
-        ['Q1 2026', 0.1]
-      ]
-    )
   })
 
   test('no positive rows produces no computed blocks', () => {
@@ -213,7 +201,8 @@ describe('insights dataset blocks', () => {
     assert.equal(report.totals, null)
     assert.equal(report.topModels, null)
     assert.equal(report.shareByLab, null)
-    assert.equal(report.turnover, null)
+    assert.equal(report.weeklyChampions, null)
+    assert.equal(report.modelHalfLives, null)
     assert.equal(report.openWeight, null)
     assert.equal(report.stayingPower, null)
   })
@@ -331,6 +320,331 @@ describe('insights dataset blocks', () => {
   })
 })
 
+describe('weekly champions and model half-lives', () => {
+  function sourced(
+    rows: Array<{ date: string; model: string; tokens: number; agent: string; sourceId: string }>
+  ): InsightPoint[] {
+    return rows.map((row) => ({
+      date: row.date,
+      model: row.model,
+      totalTokens: row.tokens,
+      agent: row.agent,
+      sourceId: row.sourceId
+    }))
+  }
+
+  const sourceMeta: InsightSourceMeta[] = [
+    { sourceId: 'src-codex', agent: 'codex' },
+    { sourceId: 'src-deepseek', agent: 'deepseek' }
+  ]
+
+  test('cross-year ties share 40% each and hidden models stay in the denominator', () => {
+    const report = computeInsightsReport(
+      sourced([
+        { date: '2026-12-29', model: 'model-a', tokens: 15, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2027-01-02', model: 'model-a', tokens: 25, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-12-30', model: 'model-b', tokens: 40, agent: 'deepseek', sourceId: 'src-deepseek' },
+        { date: '2027-01-03', model: 'model-rest', tokens: 20, agent: 'deepseek', sourceId: 'src-deepseek' }
+      ]),
+      undefined,
+      sourceMeta
+    )
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weekCount, 1)
+    assert.equal(weekly.weeks[0].key, '2026-12-28')
+    assert.equal(weekly.weeks[0].start, '2026-12-28')
+    assert.equal(weekly.weeks[0].end, '2027-01-03')
+    assert.equal(weekly.weeks[0].totalTokens, 100)
+    assert.deepEqual(
+      weekly.weeks[0].champions.map((entry) => [entry.model, entry.tokens, entry.share, entry.shareLabel]),
+      [
+        ['model-a', 40, 0.4, '40%'],
+        ['model-b', 40, 0.4, '40%']
+      ]
+    )
+    assert.deepEqual(weekly.series.map((entry) => entry.model), ['model-a', 'model-b'])
+    assert.deepEqual(weekly.axisLabels, ['Dec 28, 2026'])
+    assert.equal(weekly.rangeLabel, 'Dec 28, 2026 – Jan 3, 2027')
+    assert.equal(weekly.subtitle, 'Dec 28, 2026 – Jan 3, 2027 · 1 week')
+    assert.equal(weekly.weeks[0].singleSource, false)
+    assert.equal(weekly.showOneSourceLegend, false)
+    assert.equal(weekly.series.some((entry) => entry.model === 'model-rest'), false)
+    assert.ok(weekly.weeks[0].champions[0].tooltip.includes('Week of Dec 28, 2026'))
+    assert.ok(weekly.weeks[0].champions[0].tooltip.includes('40%'))
+
+    const half = report.modelHalfLives
+    assert.ok(half)
+    if (!half) return
+    assert.equal(half.weeks.length, 1)
+    assert.equal(half.weeks[0].key, '2026-12-28')
+    assert.equal(half.weeks[0].start, '2026-12-28')
+    assert.equal(half.weeks[0].end, '2027-01-03')
+    assert.deepEqual(half.rows.map((row) => row.model), ['model-a', 'model-b', 'model-rest'])
+    assert.deepEqual(half.rows[0].values, [0.4])
+    assert.deepEqual(half.rows[1].values, [0.4])
+    assert.deepEqual(half.rows[2].values, [0.2])
+    assert.equal(half.rows[0].firstUsed, '2026-12-29')
+    assert.equal(half.rows[1].firstUsed, '2026-12-30')
+    assert.equal(half.rows[2].firstUsed, '2027-01-03')
+    assert.equal(half.totalModels, 3)
+    assert.equal(half.shownModels, 3)
+    assert.equal(half.subtitle, 'Weekly token share · Dec 28, 2026 – Jan 3, 2027')
+    assert.deepEqual(half.axisTicks, [{ label: 'Jan 2027', position: 4 / 7 }])
+  })
+
+  test('half-lives selects top 25 by interval usage, orders by first appearance, hides the rest from rows only', () => {
+    const rows: Array<{ date: string; model: string; tokens: number; agent: string; sourceId: string }> = []
+    for (let index = 1; index <= 27; index++) {
+      rows.push({
+        date: '2026-01-05',
+        model: `m${String(index).padStart(2, '0')}`,
+        tokens: index <= 25 ? 100 : 50,
+        agent: 'codex',
+        sourceId: 'src-codex'
+      })
+    }
+    const report = computeInsightsReport(sourced(rows), undefined, sourceMeta)
+    const half = report.modelHalfLives
+    assert.ok(half)
+    if (!half) return
+    assert.equal(half.totalModels, 27)
+    assert.equal(half.shownModels, 25)
+    assert.equal(half.rows.length, 25)
+    assert.equal(half.rows.some((row) => row.model === 'm26' || row.model === 'm27'), false)
+    // 25 * 100 shown + 2 * 50 hidden = 2600; hidden models remain in the denominator.
+    assert.ok(Math.abs((half.rows[0].values[0] ?? 0) - 100 / 2600) < 1e-12)
+    const shownShare = half.rows.reduce((sum, row) => sum + (row.values[0] ?? 0), 0)
+    assert.ok(Math.abs(shownShare - 2500 / 2600) < 1e-12)
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weeks[0].champions.length, 25)
+    assert.ok(
+      Math.abs((weekly.weeks[0].champions[0].share) - 100 / 2600) < 1e-12
+    )
+    assert.equal(weekly.weeks[0].champions.some((entry) => entry.model === 'm26'), false)
+
+    const ordered = computeInsightsReport(
+      sourced([
+        { date: '2026-01-05', model: 'model-a', tokens: 100, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-05', model: 'model-b', tokens: 200, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-12', model: 'model-c', tokens: 1000, agent: 'codex', sourceId: 'src-codex' }
+      ]),
+      undefined,
+      sourceMeta
+    )
+    assert.deepEqual(
+      ordered.modelHalfLives?.rows.map((row) => row.model),
+      ['model-b', 'model-a', 'model-c']
+    )
+    assert.deepEqual(ordered.modelHalfLives?.rows[0].values, [200 / 300, null])
+    assert.deepEqual(ordered.modelHalfLives?.rows[1].values, [100 / 300, null])
+    assert.deepEqual(ordered.modelHalfLives?.rows[2].values, [null, 1])
+  })
+
+  test('empty weeks, recorded zeros and missing model-weeks stay distinct; single sources are marked', () => {
+    const report = computeInsightsReport(
+      sourced([
+        { date: '2026-01-05', model: 'model-a', tokens: 70, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-06', model: 'model-b', tokens: 30, agent: 'deepseek', sourceId: 'src-deepseek' },
+        { date: '2026-01-12', model: 'model-a', tokens: 0, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-26', model: 'model-b', tokens: 50, agent: 'deepseek', sourceId: 'src-deepseek' }
+      ]),
+      undefined,
+      sourceMeta
+    )
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weekCount, 4)
+    assert.deepEqual(
+      weekly.weeks.map((week) => [week.key, week.recorded, week.zero, week.totalTokens]),
+      [
+        ['2026-01-05', true, false, 100],
+        ['2026-01-12', true, true, 0],
+        ['2026-01-19', false, false, 0],
+        ['2026-01-26', true, false, 50]
+      ]
+    )
+    assert.equal(weekly.weeks[0].champions.length, 1)
+    assert.equal(weekly.weeks[0].champions[0].model, 'model-a')
+    assert.equal(weekly.weeks[0].champions[0].share, 0.7)
+    assert.equal(weekly.weeks[1].champions.length, 0)
+    assert.ok(weekly.weeks[1].emptyTooltip.includes('0% · recorded zero'))
+    assert.equal(weekly.weeks[2].emptyTooltip, 'Week of Jan 19, 2026\nNo records')
+    assert.ok(weekly.weeks[3].champions[0].tooltip.includes('100%'))
+
+    assert.equal(weekly.weeks[1].singleSource, true)
+    assert.equal(weekly.weeks[1].sourceNote, 'Codex only · 1 day · No DeepSeek Harness records')
+    assert.deepEqual(weekly.weeks[1].missingSources, ['DeepSeek Harness'])
+    assert.equal(weekly.weeks[2].singleSource, false)
+    assert.equal(weekly.weeks[2].sourceNote, 'No records')
+    assert.equal(weekly.weeks[3].singleSource, true)
+    assert.equal(weekly.weeks[3].sourceNote, 'DeepSeek Harness only · 1 day · No Codex records')
+    assert.equal(weekly.singleSourceWeeks, 2)
+    assert.equal(weekly.showOneSourceLegend, true)
+    assert.equal(weekly.weeks[0].sourceNote, 'Days recorded · Codex 1/7 · DeepSeek Harness 1/7')
+    assert.deepEqual(weekly.axisLabels, ['Jan 5', 'Jan 12', 'Jan 19', 'Jan 26'])
+
+    const half = report.modelHalfLives
+    assert.ok(half)
+    if (!half) return
+    assert.deepEqual(half.rows.map((row) => row.model), ['model-a', 'model-b'])
+    assert.deepEqual(half.rows[0].values, [0.7, 0, null, null])
+    assert.deepEqual(half.rows[1].values, [0.3, null, null, 1])
+    // The recorded zero (0) and the missing empty/model weeks (null) are distinct.
+    assert.equal(half.rows[0].values[1], 0)
+    assert.equal(half.rows[0].values[2], null)
+    assert.equal(half.rows[1].values[1], null)
+    assert.equal(half.weeks[1].zero, true)
+    assert.equal(half.weeks[2].recorded, false)
+    assert.equal(half.weeks[1].sourceNote, 'Codex only · 1 day · No DeepSeek Harness records')
+    assert.equal(half.showOneSourceLegend, true)
+    assert.equal(half.singleSourceWeeks, 2)
+    assert.deepEqual(half.labs.map((lab) => lab.label), ['Other'])
+    assert.equal(half.rows[0].peakWeek, 0)
+    assert.equal(half.rows[1].peakWeek, 3)
+  })
+
+  test('all rows share the true calendar week axis and the same weekly share scale, never peak-aligned', () => {
+    const report = computeInsightsReport(
+      sourced([
+        { date: '2026-01-05', model: 'model-x', tokens: 90, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-05', model: 'model-y', tokens: 10, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-12', model: 'model-y', tokens: 50, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-12', model: 'model-z', tokens: 50, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-19', model: 'model-x', tokens: 100, agent: 'codex', sourceId: 'src-codex' },
+        { date: '2026-01-19', model: 'model-y', tokens: 0, agent: 'codex', sourceId: 'src-codex' }
+      ]),
+      undefined,
+      sourceMeta
+    )
+    const half = report.modelHalfLives
+    assert.ok(half)
+    if (!half) return
+    assert.equal(half.weeks.length, 3)
+    assert.deepEqual(half.weeks.map((week) => week.key), ['2026-01-05', '2026-01-12', '2026-01-19'])
+    assert.deepEqual(half.rows.map((row) => row.model), ['model-x', 'model-y', 'model-z'])
+    assert.deepEqual(half.rows[0].values, [0.9, null, 1])
+    assert.deepEqual(half.rows[1].values, [0.1, 0.5, 0])
+    assert.deepEqual(half.rows[2].values, [null, 0.5, null])
+    assert.equal(half.rows[0].peakWeek, 2)
+    assert.equal(half.rows[1].peakWeek, 1)
+    assert.equal(half.rows[2].peakWeek, 1)
+    // Same width and scale: x's 90% is 0.9 on the shared 0..1 scale, not a compressed peak.
+    assert.equal(half.rows[0].values[0], 0.9)
+    assert.equal(half.rows[1].values[0], 0.1)
+  })
+
+  test('multiple exports for one agent count once as one source and share one timeline', () => {
+    const points: InsightPoint[] = [
+      { date: '2026-01-05', model: 'model-a', totalTokens: 30, agent: 'codex', sourceId: 'src-codex-1' },
+      { date: '2026-01-13', model: 'model-a', totalTokens: 70, agent: 'codex', sourceId: 'src-codex-2' },
+      { date: '2026-01-06', model: 'model-b', totalTokens: 50, agent: 'deepseek', sourceId: 'src-ds' }
+    ]
+    const meta: InsightSourceMeta[] = [
+      { sourceId: 'src-codex-1', agent: 'codex' },
+      { sourceId: 'src-codex-2', agent: 'codex' },
+      { sourceId: 'src-ds', agent: 'deepseek' }
+    ]
+    const report = computeInsightsReport(points, undefined, meta)
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weekCount, 2)
+    assert.equal(weekly.weeks[0].sources.length, 2)
+    assert.equal(weekly.weeks[0].sources.find((source) => source.label === 'Codex')?.days, 1)
+    assert.equal(weekly.weeks[1].singleSource, true)
+    assert.equal(weekly.weeks[1].sourceNote, 'Codex only · 1 day · No DeepSeek Harness records')
+    assert.equal(weekly.weeks[1].totalTokens, 70)
+    assert.equal(weekly.weeks[0].champions[0].model, 'model-b')
+    assert.equal(weekly.weeks[0].champions[0].share, 50 / 80)
+  })
+
+  test('new share formatters match the reference and old turnover data is gone', () => {
+    assert.equal(formatChampionShare(0.4), '40%')
+    assert.equal(formatChampionShare(0.9886), '98.9%')
+    assert.equal(formatChampionShare(0.989), '98.9%')
+    assert.equal(formatChampionShare(1), '100%')
+    assert.equal(formatChampionShare(0), '0%')
+    assert.equal(formatHalfLifeShare(0.4), '40.00%')
+    assert.equal(formatHalfLifeShare(1), '100.00%')
+    assert.equal(formatHalfLifeShare(0), '0%')
+    assert.equal(formatHalfLifeShare(0.00005), '<0.01%')
+    assert.equal(formatHalfLifeShare(null), 'No data')
+  })
+})
+
+describe('half-lives vendor mapping and weekly champion labels', () => {
+  test('GLM uses Z.ai #9887ef in half-lives only, Kimi stays Other, and 98.86% rounds to 98.9%', () => {
+    const report = computeInsightsReport(
+      points([
+        ['2026-05-04', 'glm-5.3', 9886],
+        ['2026-05-04', 'kimi-k2', 114]
+      ])
+    )
+    const weekly = report.weeklyChampions
+    assert.ok(weekly)
+    if (!weekly) return
+    assert.equal(weekly.weeks[0].champions.length, 1)
+    assert.equal(weekly.weeks[0].champions[0].model, 'glm-5.3')
+    assert.ok(Math.abs(weekly.weeks[0].champions[0].share - 0.9886) < 1e-12)
+    assert.equal(weekly.weeks[0].champions[0].shareLabel, '98.9%')
+
+    const half = report.modelHalfLives
+    assert.ok(half)
+    if (!half) return
+    const glmRow = half.rows.find((row) => row.model === 'glm-5.3')
+    const kimiRow = half.rows.find((row) => row.model === 'kimi-k2')
+    assert.ok(glmRow && kimiRow)
+    if (!glmRow || !kimiRow) return
+    assert.equal(glmRow.lab, 'Z.ai')
+    assert.equal(glmRow.color, '#9887ef')
+    assert.equal(kimiRow.lab, 'Other')
+    assert.equal(kimiRow.color, '#7d8190')
+    assert.deepEqual(
+      half.labs.map((lab) => [lab.key, lab.label, lab.color]),
+      [
+        ['Z.ai', 'Z.ai', '#9887ef'],
+        ['Other', 'Other', '#7d8190']
+      ]
+    )
+
+    // Share by lab keeps the existing grouping/colors: both models stay Other.
+    const share = report.shareByLab
+    assert.ok(share)
+    if (!share) return
+    assert.deepEqual(
+      share.bars[0].segments.map((segment) => [segment.key, segment.label, segment.color, segment.share]),
+      [['Other', 'Other', '#7d8190', 1]]
+    )
+    assert.equal(share.series.some((series) => series.label === 'Z.ai'), false)
+  })
+
+  test('40% tie labels stay 40% while non-integer shares keep one decimal', () => {
+    assert.equal(formatChampionShare(0.4), '40%')
+    assert.equal(formatChampionShare(0.9886), '98.9%')
+    const report = computeInsightsReport(
+      points([
+        ['2026-05-04', 'gpt-tie-a', 40],
+        ['2026-05-04', 'gpt-tie-b', 40],
+        ['2026-05-04', 'claude-tie-rest', 20]
+      ])
+    )
+    const champions = report.weeklyChampions?.weeks[0].champions
+    assert.ok(champions)
+    assert.deepEqual(
+      champions?.map((entry) => [entry.model, entry.shareLabel]),
+      [
+        ['gpt-tie-a', '40%'],
+        ['gpt-tie-b', '40%']
+      ]
+    )
+  })
+})
+
 describe('optional insights field', () => {
   test('valid sections are validated independently and feed totals, bill, rhythm and tools', () => {
     const report = computeInsightsReport(examplePoints, validInsights())
@@ -359,7 +673,8 @@ describe('optional insights field', () => {
     const report = computeInsightsReport(examplePoints, '{bad')
     assert.ok(report.totals)
     assert.ok(report.shareByLab)
-    assert.ok(report.turnover)
+    assert.ok(report.weeklyChampions)
+    assert.ok(report.modelHalfLives)
     assert.ok(report.openWeight)
     assert.ok(report.stayingPower)
     assert.equal(report.bill, null)

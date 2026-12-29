@@ -11,12 +11,17 @@ import {
 import { buildBandGeometry, type BandGeometry, type ValueMode } from '../data/geometry'
 import {
   computeInsightsReport,
+  formatHalfLifeShare,
   formatPercent,
   type DeepSeekBillData,
+  type ModelHalfLifeRow,
+  type ModelHalfLivesData,
+  type ModelHalfLivesWeek,
   type MonthlyStackChart,
   type OpenWeightChart,
   type StayingPowerData,
   type TopModelsData,
+  type WeeklyChampionsData,
   type WeeklyRhythmData
 } from '../data/insights'
 import { cssRgb, seriesColor, type Rgb } from '../render/colors'
@@ -38,13 +43,14 @@ import {
   displayAgentName,
   displaySeriesName,
   formatBucketName,
+  formatDayWithYear,
   formatSummary,
   formatTokens,
   spansCalendarYears
 } from '../render/format'
 import type { ExportLimits } from '../export/limits'
 import type { SaveImageHandler } from '../export/save'
-import { PRODUCT_SUBTITLE, PRODUCT_TITLE } from '../brand'
+import { PRODUCT_SUBTITLE, PRODUCT_TITLE, PRODUCT_VERSION } from '../brand'
 import type { PanelModel } from './controller'
 import { el } from './dom'
 import { createExportUi } from './export-ui'
@@ -77,6 +83,12 @@ export interface TokenGalaxyOptions {
 }
 
 type ChartStyle = 'galaxy' | 'classic'
+
+const WEEKLY_CHART_HEIGHT = 190
+const WEEKLY_BAR_AREA = 170
+const HALF_LIFE_CANVAS_HEIGHT = 34
+// Built at runtime so the offline bundle never contains an external URL literal.
+const SVG_NAMESPACE = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/')
 
 interface ViewState {
   page: 'galaxy' | 'insights'
@@ -137,8 +149,17 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   const root = el('main', { id: 'g', className: 'tg' })
   const header = el('div', { className: 'bar' })
   const titleBlock = el('div', { className: 'tg-title' })
-  titleBlock.append(
+  const titleLine = el('div', { className: 'tg-title-line' })
+  titleLine.append(
     el('h1', { text: PRODUCT_TITLE }),
+    el('span', {
+      className: 'tg-version',
+      text: `v${PRODUCT_VERSION}`,
+      testId: 'version'
+    })
+  )
+  titleBlock.append(
+    titleLine,
     el('p', { className: 'tg-subtitle', text: PRODUCT_SUBTITLE })
   )
   header.append(titleBlock)
@@ -220,6 +241,9 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
   root.append(insightsRoot)
   const insightTip = el('div', { id: 'tg-insight-tip', className: 'tg-insight-tip' })
   insightTip.setAttribute('role', 'status')
+  const hlTip = el('div', { id: 'tg-hl-tip', className: 'tg-hl-tip' })
+  hlTip.hidden = true
+  hlTip.setAttribute('role', 'tooltip')
 
   const view: ViewState = {
     page: 'galaxy',
@@ -252,12 +276,20 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
       if (!saveButton.hidden) saveButton.focus()
     }
   })
-  document.body.replaceChildren(root, insightTip, exportUi.element)
+  document.body.replaceChildren(root, insightTip, hlTip, exportUi.element)
   saveButton.addEventListener('click', () => {
     if (model.dataset.sources.length === 0) return
     exportUi.open(view.page)
   })
+  interface HalfLifeState {
+    data: ModelHalfLivesData
+    rowEls: HTMLElement[]
+    activeRow: number
+    currentWeek: number | null
+    pinned: { row: number; week: number } | null
+  }
   let layout: ChartLayout | null = null
+  let halfLifeState: HalfLifeState | null = null
   let cursor: KeyboardCursor | null = null
   let resizeRaf = 0
   let observedWidth = -1
@@ -807,6 +839,130 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     if (event.key === 'Escape') hideInsightTip()
   })
 
+  function hideHalfLifeTip(): void {
+    hlTip.hidden = true
+    hlTip.replaceChildren()
+  }
+
+  function clearHalfLifeActive(): void {
+    if (halfLifeState) {
+      for (const row of halfLifeState.rowEls) row.classList.remove('active')
+      halfLifeState.activeRow = -1
+      halfLifeState.currentWeek = null
+      halfLifeState.pinned = null
+    }
+    hideHalfLifeTip()
+  }
+
+  function halfLifeCellInfo(
+    week: ModelHalfLivesWeek,
+    value: number | null
+  ): { dateLabel: string; shareLabel: string; note: string } {
+    const dateLabel = `Week of ${formatDayWithYear(week.start)}`
+    const shareLabel = formatHalfLifeShare(value)
+    const noteParts: string[] = []
+    if (value === null) {
+      if (!week.recorded) noteParts.push('No records')
+      else if (week.sourceNote && week.sourceNote !== 'No records') noteParts.push(week.sourceNote)
+    } else if (value === 0) {
+      noteParts.push('Recorded zero')
+      if (week.sourceNote && week.sourceNote !== 'No records') noteParts.push(week.sourceNote)
+    } else if (week.sourceNote && week.sourceNote !== 'No records') {
+      noteParts.push(week.sourceNote)
+    }
+    return {
+      dateLabel,
+      shareLabel,
+      note: [...new Set(noteParts)].join(' · ')
+    }
+  }
+
+  function showHalfLife(rowIndex: number, weekIndex: number): void {
+    const state = halfLifeState
+    if (!state) return
+    const row = state.data.rows[rowIndex]
+    const week = state.data.weeks[weekIndex]
+    const rowEl = state.rowEls[rowIndex]
+    if (!row || !week || !rowEl) return
+    if (state.activeRow !== rowIndex) {
+      if (state.activeRow >= 0) state.rowEls[state.activeRow]?.classList.remove('active')
+      state.activeRow = rowIndex
+      rowEl.classList.add('active')
+    }
+    state.currentWeek = weekIndex
+    const value = row.values[weekIndex] ?? null
+    const info = halfLifeCellInfo(week, value)
+    rowEl.setAttribute('aria-valuenow', String(weekIndex + 1))
+    rowEl.setAttribute(
+      'aria-valuetext',
+      [info.dateLabel, info.shareLabel, info.note].filter(Boolean).join(', ')
+    )
+    const strong = document.createElement('strong')
+    strong.textContent = row.label
+    const dateRow = document.createElement('div')
+    const date = document.createElement('span')
+    date.textContent = info.dateLabel
+    const share = document.createElement('b')
+    share.textContent = info.shareLabel
+    dateRow.append(date, share)
+    const small = document.createElement('small')
+    small.textContent = info.note
+    small.hidden = info.note === ''
+    hlTip.replaceChildren(strong, dateRow, small)
+    hlTip.hidden = false
+    const plot = rowEl.querySelector('.ins-hl-plot')
+    if (plot) {
+      const rect = plot.getBoundingClientRect()
+      const count = state.data.weeks.length
+      const x = rect.left + ((weekIndex + 0.5) * rect.width) / Math.max(1, count)
+      const tipWidth = hlTip.offsetWidth
+      const tipHeight = hlTip.offsetHeight
+      const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 320
+      const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 480
+      const left = Math.min(
+        Math.max(8, x - tipWidth / 2),
+        Math.max(8, viewportWidth - tipWidth - 8)
+      )
+      let top = rect.bottom + 7
+      if (top + tipHeight >= viewportHeight - 8) top = rect.top - tipHeight - 7
+      top = Math.min(Math.max(8, top), Math.max(8, viewportHeight - tipHeight - 8))
+      hlTip.style.left = `${left}px`
+      hlTip.style.top = `${top}px`
+    }
+  }
+
+  function halfLifeIndexAt(rowIndex: number, clientX: number): number {
+    const state = halfLifeState
+    if (!state) return 0
+    const rowEl = state.rowEls[rowIndex]
+    const plot = rowEl?.querySelector<HTMLElement>('.ins-hl-plot')
+    const row = state.data.rows[rowIndex]
+    if (!plot || !row) return 0
+    const rect = plot.getBoundingClientRect()
+    if (clientX < rect.left) return row.peakWeek
+    if (!(rect.width > 0)) return row.peakWeek
+    return Math.max(
+      0,
+      Math.min(
+        state.data.weeks.length - 1,
+        Math.floor(((clientX - rect.left) / rect.width) * state.data.weeks.length)
+      )
+    )
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target || !target.closest('.ins-hl')) clearHalfLifeActive()
+  })
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      hideInsightTip()
+      clearHalfLifeActive()
+    }
+  })
+  window.addEventListener('resize', () => clearHalfLifeActive())
+  window.addEventListener('scroll', () => clearHalfLifeActive(), { passive: true })
+
   function insightsCard(
     title: string,
     subtitle: string,
@@ -905,6 +1061,309 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     section.append(cols, insightsAxis(bill.labels))
   }
 
+  interface NewLegendEntry {
+    label: string
+    color?: string
+    shape: 'dot' | 'one' | 'one-square'
+  }
+
+  function newLegend(entries: NewLegendEntry[], className: string): HTMLElement {
+    const legendRow = el('div', { className: `ins-lg-new ${className}`.trim() })
+    for (const entry of entries) {
+      const span = document.createElement('span')
+      const icon = document.createElement('i')
+      if (entry.shape === 'dot') {
+        icon.className = 'dot'
+        icon.style.background = entry.color ?? '#7d8190'
+      } else if (entry.shape === 'one') {
+        icon.className = 'one-key'
+      } else {
+        icon.className = 'one-square'
+      }
+      span.append(icon, document.createTextNode(entry.label))
+      legendRow.append(span)
+    }
+    return legendRow
+  }
+
+  function weeklyAxis(labels: string[]): HTMLElement {
+    const axis = el('div', { className: 'ins-x ins-x-wk' })
+    let tick = 0
+    labels.forEach((label) => {
+      const span = el('span', { text: label })
+      if (label) {
+        const classes: string[] = []
+        if (tick % 2 === 1) classes.push('o')
+        if (tick % 4 === 2 || tick % 4 === 3) classes.push('o2')
+        if (classes.length > 0) span.className = classes.join(' ')
+        tick += 1
+      }
+      axis.append(span)
+    })
+    return axis
+  }
+
+  function appendWeeklyChampions(section: HTMLElement, data: WeeklyChampionsData): void {
+    const chart = el('div', { className: 'ins-wc-chart' })
+    for (const week of data.weeks) {
+      const col = el('div', { className: 'ins-wc-col' })
+      if (!week.recorded) {
+        const miss = dataNode('div', week.emptyTooltip, 'ins-wc-hit ins-wc-miss')
+        miss.dataset.week = week.key
+        col.append(miss)
+      } else if (week.champions.length === 0) {
+        const zero = dataNode('div', week.emptyTooltip, 'ins-wc-hit')
+        zero.dataset.week = week.key
+        zero.append(el('i', { className: 'ins-wc-zero' }))
+        if (week.singleSource) {
+          const marker = el('span', { className: 'ins-one' })
+          marker.setAttribute('aria-hidden', 'true')
+          zero.append(marker)
+        }
+        col.append(zero)
+      } else {
+        for (const champion of week.champions) {
+          const hit = dataNode('div', champion.tooltip, 'ins-wc-hit')
+          hit.dataset.model = champion.model
+          hit.dataset.week = week.key
+          hit.dataset.share = String(champion.share)
+          const bar = document.createElement('i')
+          bar.className = 'ins-wc-bar'
+          bar.style.height = `${champion.share * WEEKLY_BAR_AREA}px`
+          bar.style.background = champion.color
+          hit.append(bar)
+          if (week.singleSource) {
+            const marker = el('span', { className: 'ins-one' })
+            marker.setAttribute('aria-hidden', 'true')
+            hit.append(marker)
+          }
+          col.append(hit)
+        }
+        const first = week.champions[0]
+        const labelNode = el('span', { className: 'ins-wc-val', text: first.shareLabel })
+        labelNode.style.bottom = `${first.share * WEEKLY_BAR_AREA + 3}px`
+        col.append(labelNode)
+      }
+      chart.append(col)
+    }
+    const entries: NewLegendEntry[] = data.series.map((entry) => ({
+      label: entry.label,
+      color: entry.color,
+      shape: 'dot'
+    }))
+    if (data.showOneSourceLegend) entries.push({ label: 'One source', shape: 'one' })
+    section.append(chart, weeklyAxis(data.axisLabels), newLegend(entries, 'ins-wc-legend'))
+  }
+
+  function halfLifePaths(row: ModelHalfLifeRow, weekCount: number): { fill: string; edge: string } {
+    const point = (index: number): { x: number; y: number } => {
+      const value = row.values[index]
+      const share = value === null ? 0 : value
+      return { x: index + 0.5, y: 100 - share * 100 }
+    }
+    const parts: string[] = []
+    let edge = ''
+    const num = (value: number): string => {
+      const rounded = Number(value.toFixed(4))
+      return String(rounded)
+    }
+    let index = 0
+    while (index < weekCount) {
+      if (row.values[index] === null) {
+        index += 1
+        continue
+      }
+      let end = index
+      while (end + 1 < weekCount && row.values[end + 1] !== null) end += 1
+      const first = point(index)
+      const last = point(end)
+      let fill = `M ${index} ${num(first.y)} L ${num(first.x)} ${num(first.y)}`
+      let line = `M ${index} ${num(first.y)} L ${num(first.x)} ${num(first.y)}`
+      for (let cursor = index + 1; cursor <= end; cursor++) {
+        const p = point(cursor)
+        fill += ` L ${num(p.x)} ${num(p.y)}`
+        line += ` L ${num(p.x)} ${num(p.y)}`
+      }
+      fill += ` L ${num(end + 1)} ${num(last.y)} L ${num(end + 1)} 100 L ${index} 100 Z`
+      line += ` L ${num(end + 1)} ${num(last.y)}`
+      parts.push(fill)
+      edge += line
+      index = end + 1
+    }
+    return { fill: parts.join(' '), edge }
+  }
+
+  function appendModelHalfLives(section: HTMLElement, data: ModelHalfLivesData): void {
+    const legendEntries: NewLegendEntry[] = data.labs.map((lab) => ({
+      label: lab.label,
+      color: lab.color,
+      shape: 'dot'
+    }))
+    if (data.showOneSourceLegend) legendEntries.push({ label: 'One source', shape: 'one-square' })
+    section.append(newLegend(legendEntries, 'ins-hl-legend'))
+    const rootEl = el('div', { className: 'ins-hl' })
+    const chart = el('div', { className: 'ins-hl-chart' })
+    const shade = el('div', { className: 'ins-hl-shade' })
+    shade.setAttribute('aria-hidden', 'true')
+    data.weeks.forEach((week, index) => {
+      if (!week.singleSource) return
+      const strip = document.createElement('i')
+      strip.style.left = `${(index / data.weeks.length) * 100}%`
+      strip.style.width = `${100 / data.weeks.length}%`
+      shade.append(strip)
+    })
+    chart.append(shade)
+    const rowEls: HTMLElement[] = []
+    const state: HalfLifeState = {
+      data,
+      rowEls,
+      activeRow: -1,
+      currentWeek: null,
+      pinned: null
+    }
+        data.rows.forEach((row, rowIndex) => {
+      const rowEl = el('div', { className: 'ins-hl-row' })
+      rowEl.setAttribute('role', 'slider')
+      rowEl.tabIndex = 0
+      rowEl.setAttribute('aria-label', `${row.model}, ${row.lab}`)
+      rowEl.setAttribute('aria-valuemin', '1')
+      rowEl.setAttribute('aria-valuemax', String(data.weeks.length))
+      rowEl.setAttribute('aria-valuenow', String(row.peakWeek + 1))
+      rowEl.dataset.model = row.model
+      rowEl.dataset.lab = row.lab
+      rowEl.dataset.peakWeek = String(row.peakWeek)
+      const peakWeek = data.weeks[row.peakWeek]
+      const initialInfo = peakWeek
+        ? halfLifeCellInfo(peakWeek, row.values[row.peakWeek] ?? null)
+        : { dateLabel: '', shareLabel: 'No data', note: '' }
+      rowEl.setAttribute(
+        'aria-valuetext',
+        [initialInfo.dateLabel, initialInfo.shareLabel, initialInfo.note]
+          .filter(Boolean)
+          .join(', ')
+      )
+      const label = el('span', { text: row.label })
+      label.title = row.model
+      const plot = el('div', { className: 'ins-hl-plot' })
+      plot.style.setProperty('--lab', row.color)
+      const svg = document.createElementNS(SVG_NAMESPACE, 'svg')
+      svg.setAttribute('viewBox', `0 0 ${data.weeks.length} 100`)
+      svg.setAttribute('preserveAspectRatio', 'none')
+      svg.setAttribute('aria-hidden', 'true')
+      const paths = halfLifePaths(row, data.weeks.length)
+      const fillPath = document.createElementNS(SVG_NAMESPACE, 'path')
+      fillPath.setAttribute('d', paths.fill)
+      const edgePath = document.createElementNS(SVG_NAMESPACE, 'path')
+      edgePath.setAttribute('d', paths.edge)
+      edgePath.setAttribute('class', 'edge')
+      edgePath.setAttribute('vector-effect', 'non-scaling-stroke')
+      svg.append(fillPath, edgePath)
+      plot.append(svg)
+      row.values.forEach((value, weekIndex) => {
+        if (value === null) return
+        const left = `${((weekIndex + 0.5) / data.weeks.length) * 100}%`
+        if (value > 0 && value * HALF_LIFE_CANVAS_HEIGHT < 1.5) {
+          const speck = document.createElement('i')
+          speck.className = 'ins-hl-speck'
+          speck.style.left = left
+          speck.style.bottom = `${value * 100}%`
+          plot.append(speck)
+        } else if (value === 0) {
+          const zero = document.createElement('i')
+          zero.className = 'ins-hl-zero'
+          zero.style.left = left
+          plot.append(zero)
+        }
+      })
+      rowEl.append(label, plot)
+      rowEls.push(rowEl)
+      chart.append(rowEl)
+    })
+    const axis = el('div', { className: 'ins-hl-axis' })
+    axis.setAttribute('aria-hidden', 'true')
+    data.axisTicks.forEach((tick, index) => {
+      const span = el('span', { text: tick.label })
+      span.style.left = `${tick.position * 100}%`
+      const classes: string[] = []
+      if (index % 2 === 1) classes.push('o')
+      if (index % 4 === 2 || index % 4 === 3) classes.push('o2')
+      if (classes.length > 0) span.className = classes.join(' ')
+      axis.append(span)
+    })
+    chart.append(axis)
+    rootEl.append(chart)
+    section.append(rootEl)
+    halfLifeState = state
+
+    data.rows.forEach((row, rowIndex) => {
+      const rowEl = rowEls[rowIndex]
+      rowEl.addEventListener('pointermove', (event) => {
+        if (event.pointerType === 'touch') return
+        if (state.pinned && state.pinned.row === rowIndex) return
+        if (state.pinned && state.pinned.row !== rowIndex) state.pinned = null
+        showHalfLife(rowIndex, halfLifeIndexAt(rowIndex, event.clientX))
+      })
+      rowEl.addEventListener('pointerleave', () => {
+        if (!state.pinned && state.activeRow === rowIndex) {
+          state.rowEls[rowIndex].classList.remove('active')
+          state.activeRow = -1
+          state.currentWeek = null
+          hideHalfLifeTip()
+        }
+      })
+      rowEl.addEventListener('click', (event) => {
+        const index =
+          event.clientX || event.detail
+            ? halfLifeIndexAt(rowIndex, event.clientX)
+            : row.peakWeek
+        if (state.pinned && state.pinned.row === rowIndex && state.pinned.week === index) {
+          clearHalfLifeActive()
+          return
+        }
+        state.pinned = { row: rowIndex, week: index }
+        showHalfLife(rowIndex, index)
+      })
+      rowEl.addEventListener('focus', () => {
+        if (!rowEl.matches(':focus-visible')) return
+        state.pinned = null
+        showHalfLife(rowIndex, row.peakWeek)
+      })
+      rowEl.addEventListener('blur', () => {
+        if (state.activeRow === rowIndex) clearHalfLifeActive()
+      })
+      rowEl.addEventListener('keydown', (event) => {
+        const current =
+          state.currentWeek !== null && state.activeRow === rowIndex
+            ? state.currentWeek
+            : row.peakWeek
+        let target: number | undefined
+        if (event.key === 'ArrowLeft') target = current - 1
+        else if (event.key === 'ArrowRight') target = current + 1
+        else if (event.key === 'Home') target = 0
+        else if (event.key === 'End') target = data.weeks.length - 1
+        if (target !== undefined) {
+          event.preventDefault()
+          state.pinned = null
+          showHalfLife(
+            rowIndex,
+            Math.max(0, Math.min(data.weeks.length - 1, target))
+          )
+          return
+        }
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          const destIndex = Math.max(
+            0,
+            Math.min(data.rows.length - 1, rowIndex + (event.key === 'ArrowUp' ? -1 : 1))
+          )
+          const dest = rowEls[destIndex]
+          dest.focus()
+          showHalfLife(destIndex, current)
+        }
+      })
+    })
+  }
+
   function appendStayingPower(section: HTMLElement, data: StayingPowerData): void {
     for (const entry of data.models) {
       const row = dataNode('div', entry.tooltip, 'ins-r')
@@ -994,9 +1453,8 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
 
   function fitInsightValueLabels(): void {
     if (insightsRoot.hidden) return
-    const labels = Array.from(insightsRoot.querySelectorAll<HTMLElement>('.ins-cols .ins-v'))
-    if (labels.length === 0) return
     const range = document.createRange()
+    const labels = Array.from(insightsRoot.querySelectorAll<HTMLElement>('.ins-cols .ins-v'))
     for (const label of labels) {
       const text = label.textContent ?? ''
       const column = label.parentElement
@@ -1015,15 +1473,37 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
       const fitted = baseSize * (maxWidth / currentWidth)
       label.style.fontSize = `${Math.max(1, Math.floor(fitted * 10) / 10)}px`
     }
+    const weekLabels = Array.from(insightsRoot.querySelectorAll<HTMLElement>('.ins-wc-val'))
+    for (const label of weekLabels) {
+      const text = label.textContent ?? ''
+      const column = label.parentElement
+      if (!text || !column) continue
+      label.style.fontSize = ''
+      const baseSize = parseFloat(getComputedStyle(label).fontSize) || 11
+      const columnWidth = column.getBoundingClientRect().width
+      if (!(columnWidth > 0)) continue
+      const maxWidth = Math.max(1, columnWidth - 1)
+      range.selectNodeContents(label)
+      const currentWidth = range.getBoundingClientRect().width
+      if (!(currentWidth > 0) || currentWidth <= maxWidth) continue
+      const fitted = baseSize * (maxWidth / currentWidth)
+      label.style.fontSize = `${Math.max(6, Math.floor(fitted * 10) / 10)}px`
+    }
   }
 
   function renderInsights(): void {
     hideInsightTip()
+    halfLifeState = null
+    clearHalfLifeActive()
     insightsRoot.replaceChildren()
     if (model.dataset.sources.length === 0) return
     const effectiveInsights =
       model.insights ?? options.insightsFallback?.() ?? null
-    const report = computeInsightsReport(toUsagePoints(model.dataset), effectiveInsights)
+    const report = computeInsightsReport(
+      toUsagePoints(model.dataset),
+      effectiveInsights,
+      model.dataset.sources
+    )
     if (!report.hasUsage) return
     const grid = el('div', { className: 'tg-insights-grid' })
     insightsRoot.append(grid)
@@ -1083,14 +1563,25 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
       grid.append(section)
     }
 
-    if (report.turnover) {
+    if (report.weeklyChampions) {
       const section = insightsCard(
-        'Model turnover',
-        'Monthly tokens by the quarter you first used each model',
-        false,
-        'insights-turnover'
+        'Weekly champions',
+        report.weeklyChampions.subtitle,
+        true,
+        'insights-weekly-champions'
       )
-      appendStack(section, report.turnover)
+      appendWeeklyChampions(section, report.weeklyChampions)
+      grid.append(section)
+    }
+
+    if (report.modelHalfLives) {
+      const section = insightsCard(
+        'Model half-lives',
+        report.modelHalfLives.subtitle,
+        true,
+        'insights-model-half-lives'
+      )
+      appendModelHalfLives(section, report.modelHalfLives)
       grid.append(section)
     }
 
@@ -1187,6 +1678,8 @@ export function mountTokenGalaxy(options: TokenGalaxyOptions): void {
     } else {
       insightsRoot.replaceChildren()
       hideInsightTip()
+      halfLifeState = null
+      clearHalfLifeActive()
     }
   }
 

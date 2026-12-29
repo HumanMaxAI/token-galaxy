@@ -3,8 +3,52 @@
 Token Galaxy as an Orca sidebar panel: import user-selected, sanitized
 Codex / Claude Code usage summary JSON, view it as a Canvas 2D streamgraph
 (Galaxy or Classic) on the shared pure geometry, and switch to an **Insights**
-page with nine responsive summary blocks. No worker, no network, no log
+page with ten responsive summary blocks. No worker, no network, no log
 scanning, no estimated cost model, no animation, no WebGL.
+
+## Install
+
+Requires Orca 1.4.291 or newer. The plugin requests only the `storage:own`
+permission and runs as `sandboxed-ui` with no worker and no `main` entry.
+
+From the public repository:
+
+```sh
+git clone https://github.com/HumanMaxAI/token-galaxy
+cd token-galaxy
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+Orca lists the requested permissions and prints a complete command ending in
+`--approve`; run that printed command once more to finish installing. Install
+the `orca-token-galaxy` subfolder, not the repository root (the repository root
+has no plugin manifest).
+
+After installing, open **Token Galaxy** in Orca's right sidebar. Click
+**Import JSON** and choose a usage summary JSON file. From the repository root,
+generate a Claude Code summary with:
+
+```sh
+python3 scripts/claude_usage.py --out claude_usage.json
+```
+
+Then import `claude_usage.json` in the panel. The other collectors in
+`scripts/` produce compatible JSON the same way: Codex with `python3
+scripts/codex_usage.py --out codex_usage_export` (import
+`codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
+scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`), and
+Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
+cursor_usage.json`. Python 3.11 or newer is required for the collectors.
+
+To update:
+
+```sh
+cd token-galaxy
+git pull
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+If Orca prints a new command with `--approve`, run that printed command again.
 
 ## What is kept
 
@@ -35,10 +79,13 @@ The panel follows the layout in `docs/design-prototype.html`:
 
 - Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
   Galaxy), **Save image** (visible once data is loaded), and **Import JSON**.
-  The product title **Token Galaxy** is followed directly by the subtitle
-  **My State of AI** (exact, no trailing period) at every panel width. The
-  chart's segmented controls only appear on the Galaxy page. With no data both
-  pages show only the same import entry and one sentence; no demo data.
+  The product title **Token Galaxy** is followed by the version (`v0.5.0`) in
+  small gray text beside the title and then the subtitle **My State of AI**
+  (exact, no trailing period) at every panel width. The version stays visible
+  on both **Galaxy** and **Insights** and on the standalone page, with or
+  without data; exported PNGs keep only the title and subtitle. The chart's
+  segmented controls only appear on the Galaxy page. With no data both pages
+  show only the same import entry and one sentence; no demo data.
 - **Save image** opens a modal preview and export dialog that never changes the
   live page or its view state. It exports offline from the current data:
   - Galaxy keeps the active mode, grouping, period, style and legend isolation.
@@ -62,23 +109,40 @@ The panel follows the layout in `docs/design-prototype.html`:
     method needs a click and adds no capability to the manifest (still only
     `storage:own`); cancelled save dialogs write nothing and keep the dialog
     open with a notice.
-- **Insights** page follows `docs/insights-prototype.html` and has nine blocks:
+- **Insights** page follows `docs/insights-prototype.html` and has ten blocks:
   four totals (tokens recorded, models used, cache share, and open-weight cost
-  from DeepSeek), **Top models**, **Share by lab**, **Model turnover**,
-  **Open-weight share**, **Staying power**, **Open-weight cost**,
-  **Weekly rhythm**, and **How each tool works**. At panel widths of
-  560 px or less the grid becomes a single column. Hovering or
+  from DeepSeek), **Top models**, **Share by lab**, **Weekly champions**,
+  **Model half-lives**, **Open-weight share**, **Staying power**,
+  **Open-weight cost**, **Weekly rhythm**, and **How each tool works**. At
+  panel widths of 560 px or less the grid becomes a single column. Hovering or
   keyboard-focusing any bar, segment, row, or heat-map cell shows the exact
   numbers in a tooltip.
-- The totals, Top models, Share by lab, Model turnover, Open-weight share and
-  Staying power blocks are computed from the panel's imported dataset by pure
-  functions in `src/data/insights.ts` (no Orca imports). Top models is a
-  full-width bar list of the ten highest-token models (merged across tools,
-  ties by model name), showing tokens, share of all tokens and the first-use
-  date on hover or keyboard focus, with a subtitle such as
-  `10 of 49 models, 88% of all tokens`. A company always keeps the same
-  color; month and quarter labels include the year when the data crosses a
-  year, so e.g. Q1 2026 and Q1 2027 never merge.
+- The totals, Top models, Share by lab, Weekly champions, Model half-lives,
+  Open-weight share and Staying power blocks are computed from the panel's
+  imported dataset by pure functions in `src/data/insights.ts` (no Orca
+  imports). Top models is a full-width bar list of the ten highest-token models
+  (merged across tools, ties by model name), showing tokens, share of all
+  tokens and the first-use date on hover or keyboard focus, with a subtitle
+  such as `10 of 49 models, 88% of all tokens`. A company always keeps the
+  same color; month labels include the year when the data crosses a year, so
+  e.g. Jan 2026 and Jan 2027 never merge.
+- **Weekly champions** has one bar per natural week (Monday to Sunday), with
+  height equal to the winning model's share of that week's recorded tokens and
+  color by model with a legend. Tied champions render as side-by-side bars with
+  their shared percentage; models not in the legend still count in the
+  denominator. Empty weeks stay blank, a recorded zero week gets a distinct
+  zero marker, and single-source weeks in a multi-source dataset get the
+  **One source** marker/legend key. Hover or click any bar or empty week to see
+  the model, week date, share and any source note.
+- **Model half-lives** selects up to 25 models by interval usage, orders them by
+  first appearance and draws one area row per model colored by vendor. GLM
+  models use the Z.ai purple (`#9887ef`) and legend label **Z.ai**; Kimi stays
+  **Other**, and the other charts keep their existing lab grouping and colors.
+  All rows share the true natural-week timeline and the same weekly share scale
+  (never peak-aligned), with all unshown models in the denominator. Missing model-weeks
+  stay blank, recorded zeros get a baseline marker, and single-source weeks get
+  a shaded column and the **One source** legend key. Hovering, clicking or
+  arrow keys on a row show the model, week date, share and source/zero notes.
 - Open-weight cost (DeepSeek platform charges), Weekly rhythm and How each
   tool works come from the optional
   `insights` JSON string on `DEFAULT_BUNDLE` in `src/panel/default-data.ts`:
@@ -150,11 +214,13 @@ The panel follows the layout in `docs/design-prototype.html`:
   periods. Optional `roomScale` (default 1) lets the panel match the design's
   86% band room while keeping the prototype centerline range.
 - `src/data/insights.ts`: pure Insights calculations, independent of Orca:
-  lab/open-weight classification, top-model ranking, monthly lab and
-  first-use-quarter stacks, open-weight share, >=1% weekly staying power,
-  totals, and section-by-section validation of the optional `insights` JSON
-  (hours, tools, spend), with year-aware month/quarter labels and tooltip
-  formatting.
+  lab/open-weight classification, top-model ranking, monthly lab stacks,
+  weekly champions (ties, empty vs recorded-zero weeks, single-source gaps),
+  model half-lives (top 25 by usage, first-appearance order, shared natural
+  week timeline/scale, unshown-model denominator, missing vs zero cells),
+  open-weight share, >=1% weekly staying power, totals, and section-by-section
+  validation of the optional `insights` JSON (hours, tools, spend), with
+  year-aware month labels/tooltip formatting.
 - `src/render/`: drawing and label/tooltip helpers, with no `orca` imports:
   `galaxy.ts` (Canvas 2D particle renderer), `classic.ts`, `empty.ts`,
   `labels.ts`, `tooltip.ts`, `colors.ts`, `format.ts`, `order.ts`.
@@ -168,7 +234,7 @@ The panel follows the layout in `docs/design-prototype.html`:
   `token_galaxy/standalone_template.html`.
 - `src/export/`: offline PNG encoders and save adapters. `galaxy-image.ts`
   draws Wide/Square Galaxy exports with the shared geometry and renderers;
-  `insights-image.ts` lays out and draws the nine Insights blocks at 1200 CSS
+  `insights-image.ts` lays out and draws the ten Insights blocks at 1200 CSS
   px @ 2×; `limits.ts` enforces the explicit 16,384 px / 64 MP export limits;
   `save.ts` wraps the standalone blob download and Orca's `files.saveAs`.
   `src/panel/export-ui.ts` owns the Save image dialog and preview state.

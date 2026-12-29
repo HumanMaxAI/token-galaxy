@@ -23,10 +23,23 @@ token-galaxy
 
 ## Insights
 
-**Insights** 页面用九块汇总展示同一份用量：四个总数、Top models、Share by
-lab、Model turnover、Open-weight share、Staying power、Open-weight cost（提供
-DeepSeek 平台导出时出现）、Weekly rhythm 和 How each tool works。把鼠标悬停或
-键盘聚焦在任意条形、行或热力图格子上，可以看到精确数字。
+**Insights** 页面用十块汇总展示同一份用量：四个总数、Top models、Share by
+lab、Weekly champions、Model half-lives、Open-weight share、Staying power、
+Open-weight cost（提供 DeepSeek 平台导出时出现）、Weekly rhythm 和 How each
+tool works。把鼠标悬停或键盘聚焦在任意条形、行或热力图格子上，可以看到精确
+数字。
+
+**Weekly champions** 每个自然周（周一到周日）画一根柱子：柱高是该周冠军模型
+在该周已记录 token 中的份额，按模型着色并带图例。并列冠军并排显示并各标出份额；
+未出现在图例中的模型仍计入分母。空周留空；有记录的零值周显示零标记，与缺失周
+区分。当存在多个可用来源而某一周只有单一来源有记录时，该周标出 **One source**。
+**Model half-lives** 按区间用量取最高的至多 25 个模型，按首次出现排列，每行是
+一个按厂商着色的面积图；GLM 模型使用 Z.ai 紫色（`#9887ef`）并在图例中标记为
+**Z.ai**，Kimi 仍归为 **Other**，其他图表保持原有的 lab 分组和颜色；所有行
+共享真实自然周时间轴和相同的周份额比例尺（不对齐峰值），未展示模型也计入分母。缺失的模型周留空，有记录的零值有标记，单来源
+周用底色列和 **One source** 图例标示。两图都按当前数据范围汇总全部可用来源
+（同一来源导出只计一次），并同步出现在插件面板、独立页面和 Insights 整篇 PNG
+导出中。
 
 ## 保存图片
 
@@ -34,6 +47,10 @@ DeepSeek 平台导出时出现）、Weekly rhythm 和 How each tool works。把�
 带预览的对话框，完全离线导出当前视图，不额外读取文件，也不发起网络请求。
 页面和导出的图片都保留主标题 **Token Galaxy**，副标题统一为 **My State of
 AI**（无句号）：
+
+标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.5.0`，独立页面和
+Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片只保留主标题
+和副标题，不含版本号。
 
 - **Galaxy** 保留当前筛选和图表样式（Tokens / Balanced / Share、By model /
   By agent、Week / Month、Galaxy / Classic、图例隔离）。可选 **Wide**
@@ -43,9 +60,10 @@ AI**（无句号）：
   **My State of AI** 副标题，显示或隐藏总量都不裁切。
 - **Insights** 默认导出 **Full page**：一张宽度 1200 CSS px @ 2×（2400 px）、
   高度自适应的长图，从 `Token Galaxy` / `My State of AI` 主副标题到最后一节
-  `How each tool works`，包含折到屏外的全部区块、图例和说明，去掉页面控件、
-  悬停提示和滚动条。预览支持缩放（20%–200%、Fit width、100%）和滚动；无论
-  视口宽度或预览滚动位置，导出的都是同一张完整长图。
+  `How each tool works`，包含折到屏外的全部区块、图例和说明（含 Weekly
+  champions 与 Model half-lives），去掉页面控件、悬停提示和滚动条。预览支持
+  缩放（20%–200%、Fit width、100%）和滚动；无论视口宽度或预览滚动位置，
+  导出的都是同一张完整长图。
 - **Cancel**（或 Esc、点击遮罩）关闭对话框且不写文件，也不会改变当前页面。
   超过上限（单边 16,384 px 或 64 MP）、PNG 生成失败或保存失败时会明确提示并
   提供 **Retry**，绝不裁剪或静默保存。
@@ -123,6 +141,45 @@ HTML 以 `0600` 权限原子写入，写入失败时已有的旧页面保持完�
 **Insights** 页面，支持用户主动导入脱敏的用量 JSON，并把数据保存在插件自己的
 存储里；它没有 Worker、不联网、不扫描日志。详见
 [orca-token-galaxy/README.md](orca-token-galaxy/README.md)。
+
+### 安装面板
+
+需要 Orca 1.4.291 或更高版本。插件只申请 `storage:own` 权限，以
+`sandboxed-ui` 运行，没有 worker，也没有 `main` 入口。
+
+```sh
+git clone https://github.com/HumanMaxAI/token-galaxy
+cd token-galaxy
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+Orca 会列出申请的权限，并给出带 `--approve` 的完整命令，照着再运行一次即可完成
+安装。请安装 `orca-token-galaxy` 子目录，不要安装仓库根目录（根目录没有插件
+清单）。
+
+装好后在 Orca 右侧栏打开 **Token Galaxy**，点击 **Import JSON** 选择用量汇总
+JSON 文件。可以在仓库根目录运行下面的命令生成 Claude Code 用量文件：
+
+```sh
+python3 scripts/claude_usage.py --out claude_usage.json
+```
+
+然后在面板里导入 `claude_usage.json`。`scripts/` 里的其他采集脚本也能生成可
+导入的 JSON：Codex 用 `python3 scripts/codex_usage.py --out codex_usage_export`
+（导入 `codex_usage_export/codex_usage.json`），DeepSeek Harness 用 `python3
+scripts/deepseek_usage.py --out deepseek_usage.json`（需要 `zstd`），Cursor 用
+`python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
+cursor_usage.json`。运行这些脚本需要 Python 3.11 或更高版本。
+
+更新：
+
+```sh
+cd token-galaxy
+git pull
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+如果 Orca 又给出带 `--approve` 的命令，再照着运行一次。
 
 独立页面和插件共用 `orca-token-galaxy/src/` 里的 Galaxy、Insights 和渲染代码；
 独立 HTML 模板是在开发时从这份源码打包出来的。

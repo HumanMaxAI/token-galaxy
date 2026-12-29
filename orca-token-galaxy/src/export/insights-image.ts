@@ -10,14 +10,19 @@
  * never contains the page controls or hover tooltips.
  */
 
-import type {
-  DeepSeekBillData,
-  InsightsReport,
-  MonthlyStackChart,
-  OpenWeightChart,
-  StayingPowerData,
-  TopModelsData,
-  WeeklyRhythmData
+import {
+  ONE_SOURCE_BORDER,
+  ONE_SOURCE_COLOR,
+  type DeepSeekBillData,
+  type InsightsReport,
+  type ModelHalfLivesData,
+  type MonthlyStackChart,
+  type OpenWeightChart,
+  type StayingPowerData,
+  type TopModelsData,
+  type WeeklyChampionsData,
+  type WeeklyChampionsWeek,
+  type WeeklyRhythmData
 } from '../data/insights'
 import { formatTokens } from '../render/format'
 import { PRODUCT_SUBTITLE, PRODUCT_TITLE } from '../brand'
@@ -30,7 +35,8 @@ export type InsightsSectionId =
   | 'totals'
   | 'top-models'
   | 'share-lab'
-  | 'turnover'
+  | 'weekly-champions'
+  | 'model-half-lives'
   | 'open-weight'
   | 'staying-power'
   | 'bill'
@@ -41,7 +47,8 @@ export const INSIGHTS_SECTION_ORDER: readonly InsightsSectionId[] = [
   'totals',
   'top-models',
   'share-lab',
-  'turnover',
+  'weekly-champions',
+  'model-half-lives',
   'open-weight',
   'staying-power',
   'bill',
@@ -82,9 +89,12 @@ export interface InsightsExportLayout {
   sections: InsightsSectionId[]
 }
 
+export type InsightsLegendShape = 'dot' | 'square' | 'one-source' | 'one-source-square'
+
 export interface InsightsLegendEntry {
   label: string
   color: string
+  shape?: InsightsLegendShape
 }
 
 export interface InsightsLegendItemLayout {
@@ -145,6 +155,18 @@ const TABLE_HEADER_LINE = 12 * 1.45
 const TABLE_HEADER_PAD_BOTTOM = 6
 const TABLE_ROW_PAD = 7
 const TABLE_BORDER = 1
+const WEEKLY_PLOT_HEIGHT = 190
+const WEEKLY_BAR_AREA = 170
+const HALF_LIFE_STEP = 42
+const HALF_LIFE_PLOT_HEIGHT = 34
+const HALF_LIFE_LABEL_MIN = 142
+const HALF_LIFE_LABEL_MAX = 190
+const HALF_LIFE_LABEL_RATIO = 0.15
+const HALF_LIFE_GAP = 14
+const HALF_LIFE_LEGEND_MARGIN_BOTTOM = 16
+const HALF_LIFE_AXIS_GAP = 6
+const HALF_LIFE_AXIS_SPACE = 22
+const NEW_LEGEND_COL_GAP = 16
 
 const COLORS = {
   background: '#05060a',
@@ -181,23 +203,31 @@ export function createCanvasInsightsMeasure(fontFamily: string): InsightsMeasure
   }
 }
 
+function legendSwatchWidth(entry: InsightsLegendEntry): number {
+  if (entry.shape === 'one-source-square') return 10
+  if (entry.shape === 'one-source') return 9
+  return LEGEND_DOT
+}
+
 export function layoutInsightsLegend(
   entries: ReadonlyArray<InsightsLegendEntry>,
   width: number,
-  measure: InsightsMeasure
+  measure: InsightsMeasure,
+  columnGap: number = LEGEND_COL_GAP
 ): InsightsLegendLayout {
-  const rows: Array<{ y: number; items: InsightsLegendItemLayout[] }> = []
-  let rowItems: InsightsLegendItemLayout[] = []
+  const rows: Array<{ y: number; items: Array<InsightsLegendItemLayout & { shape?: InsightsLegendShape }> }> = []
+  let rowItems: Array<InsightsLegendItemLayout & { shape?: InsightsLegendShape }> = []
   let x = 0
   for (const entry of entries) {
-    const itemWidth = LEGEND_DOT + LEGEND_DOT_GAP + measure(entry.label, 12, 400)
+    const itemWidth =
+      legendSwatchWidth(entry) + LEGEND_DOT_GAP + measure(entry.label, 12, 400)
     if (rowItems.length > 0 && x + itemWidth > width) {
       rows.push({ y: rows.length * (LEGEND_LINE + LEGEND_ROW_GAP), items: rowItems })
       rowItems = []
       x = 0
     }
-    rowItems.push({ label: entry.label, color: entry.color, x, width: itemWidth })
-    x += itemWidth + LEGEND_COL_GAP
+    rowItems.push({ label: entry.label, color: entry.color, x, width: itemWidth, shape: entry.shape })
+    x += itemWidth + columnGap
   }
   if (rowItems.length > 0) {
     rows.push({ y: rows.length * (LEGEND_LINE + LEGEND_ROW_GAP), items: rowItems })
@@ -218,6 +248,38 @@ function stackLegendHeight(
     width,
     measure
   ).height
+}
+
+export function weeklyChampionsLegendEntries(data: WeeklyChampionsData): InsightsLegendEntry[] {
+  const entries: InsightsLegendEntry[] = data.series.map((entry) => ({
+    label: entry.label,
+    color: entry.color,
+    shape: 'dot'
+  }))
+  if (data.showOneSourceLegend) {
+    entries.push({ label: 'One source', color: '#c9cad0', shape: 'one-source' })
+  }
+  return entries
+}
+
+export function modelHalfLivesLegendEntries(data: ModelHalfLivesData): InsightsLegendEntry[] {
+  const entries: InsightsLegendEntry[] = data.labs.map((lab) => ({
+    label: lab.label,
+    color: lab.color,
+    shape: 'dot'
+  }))
+  if (data.showOneSourceLegend) {
+    entries.push({ label: 'One source', color: ONE_SOURCE_COLOR, shape: 'one-source-square' })
+  }
+  return entries
+}
+
+function newLegendHeight(
+  entries: ReadonlyArray<InsightsLegendEntry>,
+  width: number,
+  measure: InsightsMeasure
+): number {
+  return layoutInsightsLegend(entries, width, measure, NEW_LEGEND_COL_GAP).height
 }
 
 export interface InsightsTotalItem {
@@ -252,7 +314,8 @@ export function countInsightsSections(report: InsightsReport): number {
   if (report.totals) count += 1
   if (report.topModels) count += 1
   if (report.shareByLab) count += 1
-  if (report.turnover) count += 1
+  if (report.weeklyChampions) count += 1
+  if (report.modelHalfLives) count += 1
   if (report.openWeight) count += 1
   if (report.stayingPower) count += 1
   if (report.bill) count += 1
@@ -307,20 +370,35 @@ function cardSeeds(report: InsightsReport, measure: InsightsMeasure): CardSeed[]
         stackLegendHeight(report.shareByLab, GRID_WIDTH - CARD_PADDING * 2, measure)
     })
   }
-  if (report.turnover) {
+  if (report.weeklyChampions) {
     seeds.push({
-      id: 'turnover',
-      title: 'Model turnover',
-      subtitle: 'Monthly tokens by the quarter you first used each model',
-      wide: false,
+      id: 'weekly-champions',
+      title: 'Weekly champions',
+      subtitle: report.weeklyChampions.subtitle,
+      wide: true,
       intrinsicHeight:
         CARD_PADDING * 2 +
         HEADER_HEIGHT +
-        COLS_HEIGHT +
+        WEEKLY_PLOT_HEIGHT +
         X_AXIS_MARGIN_TOP +
         X_AXIS_LINE +
         LEGEND_MARGIN_TOP +
-        stackLegendHeight(report.turnover, halfWidth, measure)
+        newLegendHeight(weeklyChampionsLegendEntries(report.weeklyChampions), halfWidth, measure)
+    })
+  }
+  if (report.modelHalfLives) {
+    seeds.push({
+      id: 'model-half-lives',
+      title: 'Model half-lives',
+      subtitle: report.modelHalfLives.subtitle,
+      wide: true,
+      intrinsicHeight:
+        CARD_PADDING * 2 +
+        HEADER_HEIGHT +
+        newLegendHeight(modelHalfLivesLegendEntries(report.modelHalfLives), halfWidth, measure) +
+        HALF_LIFE_LEGEND_MARGIN_BOTTOM +
+        report.modelHalfLives.rows.length * HALF_LIFE_STEP +
+        HALF_LIFE_AXIS_SPACE
     })
   }
   if (report.openWeight) {
@@ -627,22 +705,52 @@ function drawLegend(
   y: number,
   width: number,
   measure: InsightsMeasure,
-  fontFamily: string
+  fontFamily: string,
+  columnGap: number = LEGEND_COL_GAP
 ): void {
-  const layout = layoutInsightsLegend(entries, width, measure)
+  const layout = layoutInsightsLegend(entries, width, measure, columnGap)
   for (const row of layout.rows) {
     const rowTop = y + row.y
     for (const item of row.items) {
       const itemX = x + item.x
-      const dotY = rowTop + (LEGEND_LINE - LEGEND_DOT) / 2
-      roundRectPath(ctx, itemX, dotY, LEGEND_DOT, LEGEND_DOT, 2)
-      ctx.fillStyle = item.color
-      ctx.fill()
+      const shape = entries.find((entry) => entry.label === item.label && entry.color === item.color)?.shape
+      const swatchWidth = shape === 'one-source-square' ? 10 : shape === 'one-source' ? 9 : LEGEND_DOT
+      const centerY = rowTop + LEGEND_LINE / 2
+      if (shape === 'dot') {
+        ctx.fillStyle = item.color
+        ctx.beginPath()
+        ctx.arc(itemX + swatchWidth / 2, centerY, swatchWidth / 2, 0, Math.PI * 2)
+        ctx.fill()
+      } else if (shape === 'one-source') {
+        ctx.strokeStyle = COLORS.legendText
+        ctx.lineWidth = 1.4
+        ctx.fillStyle = COLORS.card
+        ctx.beginPath()
+        ctx.arc(itemX + swatchWidth / 2, centerY, 3.6, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+        ctx.fillStyle = COLORS.legendText
+        ctx.beginPath()
+        ctx.arc(itemX + swatchWidth / 2, centerY, 1.1, 0, Math.PI * 2)
+        ctx.fill()
+      } else if (shape === 'one-source-square') {
+        const squareY = centerY - 5
+        ctx.fillStyle = ONE_SOURCE_COLOR
+        ctx.fillRect(itemX, squareY, 10, 10)
+        ctx.strokeStyle = ONE_SOURCE_BORDER
+        ctx.lineWidth = 1
+        ctx.strokeRect(itemX + 0.5, squareY + 0.5, 9, 9)
+      } else {
+        const dotY = rowTop + (LEGEND_LINE - LEGEND_DOT) / 2
+        roundRectPath(ctx, itemX, dotY, LEGEND_DOT, LEGEND_DOT, 2)
+        ctx.fillStyle = item.color
+        ctx.fill()
+      }
       drawText(
         ctx,
         item.label,
-        itemX + LEGEND_DOT + LEGEND_DOT_GAP,
-        rowTop + LEGEND_LINE / 2,
+        itemX + swatchWidth + LEGEND_DOT_GAP,
+        centerY,
         `400 12px ${fontFamily}`,
         COLORS.legendText
       )
@@ -722,6 +830,269 @@ function drawStackCard(
     measure,
     fontFamily
   )
+}
+
+/**
+ * Marker x-centers for a single-source week. Regular single-champion weeks get
+ * one center; tied champions get one marker centered on each side-by-side bar,
+ * matching the panel/standalone `.ins-wc-hit > .ins-one` placement. Recorded
+ * zero weeks have no champion bars and keep one marker at the column center.
+ */
+export function weeklyChampionMarkerCenters(
+  week: WeeklyChampionsWeek,
+  colX: number,
+  colWidth: number
+): number[] {
+  if (week.champions.length > 0) {
+    const subGap = week.champions.length > 1 ? 2 : 0
+    const subWidth = (colWidth - subGap * (week.champions.length - 1)) / week.champions.length
+    return week.champions.map(
+      (_champion, index) => colX + index * (subWidth + subGap) + subWidth / 2
+    )
+  }
+  return [colX + colWidth / 2]
+}
+
+function drawOneSourceMarker(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number
+): void {
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(x, y, radius, 0, Math.PI * 2)
+  ctx.fillStyle = COLORS.card
+  ctx.fill()
+  ctx.strokeStyle = COLORS.text
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(x, y, Math.max(1, radius * 0.32), 0, Math.PI * 2)
+  ctx.fillStyle = COLORS.text
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawWeeklyChampionsCard(
+  ctx: CanvasRenderingContext2D,
+  card: InsightsCardBox,
+  data: WeeklyChampionsData,
+  fontFamily: string,
+  measure: InsightsMeasure
+): void {
+  const count = data.weeks.length
+  const { colWidth, gap } = columnLayout(count, card.contentWidth)
+  const chartTop = card.contentY
+  const barBottom = chartTop + WEEKLY_PLOT_HEIGHT
+  for (let index = 0; index < count; index++) {
+    const week = data.weeks[index]
+    const colX = card.contentX + index * (colWidth + gap)
+    const colCenter = colX + colWidth / 2
+    if (week.champions.length > 0) {
+      const subGap = week.champions.length > 1 ? 2 : 0
+      const subWidth =
+        (colWidth - subGap * (week.champions.length - 1)) / week.champions.length
+      for (let championIndex = 0; championIndex < week.champions.length; championIndex++) {
+        const champion = week.champions[championIndex]
+        const x = colX + championIndex * (subWidth + subGap)
+        const barHeight = champion.share * WEEKLY_BAR_AREA
+        const barTop = barBottom - barHeight
+        if (barHeight > 0) {
+          fillTopRounded(ctx, x, barTop, subWidth, barHeight, 3, champion.color)
+        }
+      }
+      const firstChampion = week.champions[0]
+      const firstBarTop = barBottom - firstChampion.share * WEEKLY_BAR_AREA
+      const labelWidth = colWidth + gap - 2
+      const fontSize = fitInsightLabelFontSize(
+        firstChampion.shareLabel,
+        11,
+        labelWidth,
+        400,
+        measure
+      )
+      drawText(
+        ctx,
+        firstChampion.shareLabel,
+        colCenter,
+        firstBarTop - 2 - X_AXIS_LINE / 2,
+        `400 ${fontSize}px ${fontFamily}`,
+        COLORS.text,
+        'center'
+      )
+      if (week.singleSource) {
+        for (const markerX of weeklyChampionMarkerCenters(week, colX, colWidth)) {
+          drawOneSourceMarker(ctx, markerX, barBottom - 9, 4)
+        }
+      }
+    } else if (week.zero) {
+      const zeroY = barBottom - 4
+      roundRectPath(ctx, colCenter - 5, zeroY, 10, 2, 1)
+      ctx.fillStyle = COLORS.muted
+      ctx.fill()
+      if (week.singleSource) {
+        for (const markerX of weeklyChampionMarkerCenters(week, colX, colWidth)) {
+          drawOneSourceMarker(ctx, markerX, barBottom - 9, 4)
+        }
+      }
+    }
+  }
+  const axisY = chartTop + WEEKLY_PLOT_HEIGHT + X_AXIS_MARGIN_TOP
+  for (let index = 0; index < count; index++) {
+    const label = data.axisLabels[index] ?? ''
+    if (!label) continue
+    const colX = card.contentX + index * (colWidth + gap)
+    drawText(
+      ctx,
+      label,
+      colX + colWidth / 2,
+      axisY + X_AXIS_LINE / 2,
+      `400 11px ${fontFamily}`,
+      COLORS.muted,
+      'center'
+    )
+  }
+  const legendY = axisY + X_AXIS_LINE + LEGEND_MARGIN_TOP
+  drawLegend(
+    ctx,
+    weeklyChampionsLegendEntries(data),
+    card.contentX,
+    legendY,
+    card.contentWidth,
+    measure,
+    fontFamily,
+    NEW_LEGEND_COL_GAP
+  )
+}
+
+function drawModelHalfLivesCard(
+  ctx: CanvasRenderingContext2D,
+  card: InsightsCardBox,
+  data: ModelHalfLivesData,
+  fontFamily: string,
+  measure: InsightsMeasure
+): void {
+  const legendEntries = modelHalfLivesLegendEntries(data)
+  const legendLayout = layoutInsightsLegend(
+    legendEntries,
+    card.contentWidth,
+    measure,
+    NEW_LEGEND_COL_GAP
+  )
+  drawLegend(
+    ctx,
+    legendEntries,
+    card.contentX,
+    card.contentY,
+    card.contentWidth,
+    measure,
+    fontFamily,
+    NEW_LEGEND_COL_GAP
+  )
+  const chartTop = card.contentY + legendLayout.height + HALF_LIFE_LEGEND_MARGIN_BOTTOM
+  const chartHeight = data.rows.length * HALF_LIFE_STEP
+  const chartBottom = chartTop + chartHeight
+  const labelWidth = Math.max(
+    HALF_LIFE_LABEL_MIN,
+    Math.min(HALF_LIFE_LABEL_MAX, card.contentWidth * HALF_LIFE_LABEL_RATIO)
+  )
+  const plotX = card.contentX + labelWidth + HALF_LIFE_GAP
+  const plotWidth = card.contentWidth - labelWidth - HALF_LIFE_GAP
+  const weekCount = data.weeks.length
+  const weekWidth = weekCount > 0 ? plotWidth / weekCount : plotWidth
+
+  ctx.save()
+  ctx.globalAlpha = 0.68
+  ctx.fillStyle = ONE_SOURCE_COLOR
+  data.weeks.forEach((week, index) => {
+    if (!week.singleSource) return
+    ctx.fillRect(plotX + index * weekWidth, chartTop, weekWidth, chartHeight)
+  })
+  ctx.restore()
+
+  data.rows.forEach((row, rowIndex) => {
+    const rowTop = chartTop + rowIndex * HALF_LIFE_STEP
+    const plotTop = rowTop + (HALF_LIFE_STEP - HALF_LIFE_PLOT_HEIGHT) / 2
+    const plotBottom = plotTop + HALF_LIFE_PLOT_HEIGHT
+    const yAt = (value: number): number => plotBottom - value * HALF_LIFE_PLOT_HEIGHT
+    const centerX = (index: number): number => plotX + (index + 0.5) * weekWidth
+    let index = 0
+    while (index < weekCount) {
+      if (row.values[index] === null) {
+        index += 1
+        continue
+      }
+      let end = index
+      while (end + 1 < weekCount && row.values[end + 1] !== null) end += 1
+      const firstValue = row.values[index] ?? 0
+      const lastValue = row.values[end] ?? 0
+      const leftX = plotX + index * weekWidth
+      const rightX = plotX + (end + 1) * weekWidth
+      ctx.beginPath()
+      ctx.moveTo(leftX, yAt(firstValue))
+      ctx.lineTo(centerX(index), yAt(firstValue))
+      for (let cursor = index + 1; cursor <= end; cursor++) {
+        ctx.lineTo(centerX(cursor), yAt(row.values[cursor] ?? 0))
+      }
+      ctx.lineTo(rightX, yAt(lastValue))
+      ctx.lineTo(rightX, plotBottom)
+      ctx.lineTo(leftX, plotBottom)
+      ctx.closePath()
+      ctx.fillStyle = row.color
+      ctx.fill()
+      ctx.beginPath()
+      ctx.moveTo(leftX, yAt(firstValue))
+      ctx.lineTo(centerX(index), yAt(firstValue))
+      for (let cursor = index + 1; cursor <= end; cursor++) {
+        ctx.lineTo(centerX(cursor), yAt(row.values[cursor] ?? 0))
+      }
+      ctx.lineTo(rightX, yAt(lastValue))
+      ctx.strokeStyle = row.color
+      ctx.lineWidth = 1.2
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+      index = end + 1
+    }
+    row.values.forEach((value, weekIndex) => {
+      if (value === null) return
+      const x = centerX(weekIndex)
+      if (value > 0 && value * HALF_LIFE_PLOT_HEIGHT < 1.5) {
+        ctx.beginPath()
+        ctx.arc(x, yAt(value), 1.5, 0, Math.PI * 2)
+        ctx.fillStyle = row.color
+        ctx.fill()
+      } else if (value === 0) {
+        roundRectPath(ctx, x - 2.5, plotBottom - 1, 5, 2, 1)
+        ctx.fillStyle = row.color
+        ctx.fill()
+      }
+    })
+    const label = ellipsizeText(row.label, labelWidth, 12, 400, measure)
+    drawText(
+      ctx,
+      label,
+      card.contentX + labelWidth,
+      rowTop + HALF_LIFE_STEP / 2 + 5,
+      `400 12px ${fontFamily}`,
+      COLORS.legendText,
+      'right'
+    )
+  })
+
+  const axisTop = chartBottom + HALF_LIFE_AXIS_GAP
+  for (const tick of data.axisTicks) {
+    const x = plotX + tick.position * plotWidth
+    drawText(
+      ctx,
+      tick.label,
+      x,
+      axisTop + 8,
+      `400 11px ${fontFamily}`,
+      COLORS.muted,
+      'center'
+    )
+  }
 }
 
 function drawOpenWeightCard(
@@ -1166,8 +1537,15 @@ export function drawInsightsExport(
       case 'share-lab':
         if (report.shareByLab) drawStackCard(ctx, card, report.shareByLab, fontFamily, measure)
         break
-      case 'turnover':
-        if (report.turnover) drawStackCard(ctx, card, report.turnover, fontFamily, measure)
+      case 'weekly-champions':
+        if (report.weeklyChampions) {
+          drawWeeklyChampionsCard(ctx, card, report.weeklyChampions, fontFamily, measure)
+        }
+        break
+      case 'model-half-lives':
+        if (report.modelHalfLives) {
+          drawModelHalfLivesCard(ctx, card, report.modelHalfLives, fontFamily, measure)
+        }
         break
       case 'open-weight':
         if (report.openWeight) drawOpenWeightCard(ctx, card, report.openWeight, fontFamily, measure)

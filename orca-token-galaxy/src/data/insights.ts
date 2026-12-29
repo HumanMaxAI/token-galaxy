@@ -1,16 +1,24 @@
 /**
  * Pure, Orca-independent calculations for the Insights page.
  *
- * The first six blocks (totals, top models, share by lab, model turnover,
- * open-weight share, staying power) are derived from the imported usage
- * points. The three
- * optional blocks (open-weight cost, weekly rhythm, tool comparison) come from
- * the optional `insights` JSON string in `src/panel/default-data.ts` and are
- * validated independently: a broken or wrong-shaped section is simply absent
- * and never affects the blocks that can still be computed.
+ * The core blocks (totals, top models, share by lab, weekly champions, model
+ * half-lives, open-weight share, staying power) are derived from the imported
+ * usage points and dataset sources. The optional blocks (open-weight cost,
+ * weekly rhythm, tool comparison) come from the optional `insights` JSON
+ * string in `src/panel/default-data.ts` and are validated independently: a
+ * broken or wrong-shaped section is simply absent and never affects the
+ * blocks that can still be computed.
  */
 
-import { formatTokens } from '../render/format'
+import {
+  DAY_MS,
+  addDaysToDate,
+  displayAgentName,
+  formatDay,
+  formatDayWithYear,
+  formatTokens,
+  spansCalendarYears
+} from '../render/format'
 
 export type LabKey = 'DeepSeek' | 'Anthropic' | 'OpenAI' | 'xAI' | 'Cursor' | 'Other'
 
@@ -33,12 +41,44 @@ export const LAB_COLORS: Readonly<Record<LabKey, string>> = {
   Other: '#7d8190'
 }
 
-export const QUARTER_COLORS: Readonly<Record<string, string>> = {
-  Q4: '#9dc8f7',
-  Q3: '#519ced',
-  Q2: '#2370cd',
-  Q1: '#1757ac'
+/** Vendors shown by the Model half-lives legend and row colors. */
+export type HalfLifeVendorKey = LabKey | 'Z.ai'
+
+/** Half-lives adds Z.ai (GLM) while other charts keep the existing lab set. */
+export const HALF_LIFE_VENDOR_ORDER: readonly HalfLifeVendorKey[] = [
+  'DeepSeek',
+  'Anthropic',
+  'OpenAI',
+  'Z.ai',
+  'xAI',
+  'Cursor',
+  'Other'
+]
+
+export const HALF_LIFE_VENDOR_COLORS: Readonly<Record<HalfLifeVendorKey, string>> = {
+  ...LAB_COLORS,
+  'Z.ai': '#9887ef'
 }
+
+/** Deterministic per-model colors for the Weekly champions bars/legend. */
+export const CHAMPION_PALETTE: readonly string[] = [
+  '#00a888',
+  '#338ced',
+  '#9887ef',
+  '#e76624',
+  '#d28e05',
+  '#7d8190',
+  '#9dc8f7',
+  '#e05a8a',
+  '#45b8c9',
+  '#b6d5f8',
+  '#8fbf6a',
+  '#d67ab1'
+]
+
+/** One-source marker/shade colors from the confirmed design. */
+export const ONE_SOURCE_COLOR = '#1b202b'
+export const ONE_SOURCE_BORDER = '#434956'
 
 export const RHYTHM_RAMP: readonly string[] = [
   '#12151e',
@@ -64,6 +104,17 @@ export interface InsightPoint {
   date: string
   model: string
   totalTokens: number
+  /** Agent/tool that produced the row, when available from the dataset. */
+  agent?: string
+  /** Deduplication key of the exported source, when available. */
+  sourceId?: string
+}
+
+/** Minimal source metadata accepted from a Galaxy dataset. */
+export interface InsightSourceMeta {
+  sourceId: string
+  agent: string
+  coverage?: { from: string; to: string }
 }
 
 export interface InsightRow {
@@ -190,6 +241,115 @@ export interface WeeklyRhythmData {
   weekdays: readonly string[]
 }
 
+export interface WeeklyChampionEntry {
+  model: string
+  label: string
+  color: string
+  tokens: number
+  share: number
+  shareLabel: string
+  tooltip: string
+}
+
+export interface WeeklyChampionSeriesEntry {
+  model: string
+  label: string
+  color: string
+  weeks: number
+  tokens: number
+}
+
+export interface WeekSourceCoverage {
+  sourceKey: string
+  sourceId: string
+  label: string
+  days: number
+  active: boolean
+}
+
+export interface WeeklyChampionsWeek {
+  key: string
+  start: string
+  end: string
+  recorded: boolean
+  totalTokens: number
+  /** True for a recorded week whose recorded tokens sum to zero. */
+  zero: boolean
+  singleSource: boolean
+  missingSources: string[]
+  sourceNote: string
+  sources: WeekSourceCoverage[]
+  /** Present models for a week with a positive total; empty for empty/zero weeks. */
+  champions: WeeklyChampionEntry[]
+  /** Tooltip for an empty or recorded-zero week (no champion). */
+  emptyTooltip: string
+}
+
+export interface WeeklyChampionsData {
+  weeks: WeeklyChampionsWeek[]
+  /** Champion models in legend order with their assigned bars color. */
+  series: WeeklyChampionSeriesEntry[]
+  weekCount: number
+  activeWeeks: number
+  singleSourceWeeks: number
+  rangeLabel: string
+  subtitle: string
+  /** One entry per week; empty strings are non-tick columns. */
+  axisLabels: string[]
+  showOneSourceLegend: boolean
+}
+
+export interface HalfLifeLabEntry {
+  key: HalfLifeVendorKey
+  label: string
+  color: string
+}
+
+export interface HalfLifeAxisTick {
+  label: string
+  /** Position along the true calendar timeline, 0..1. */
+  position: number
+}
+
+export interface ModelHalfLifeRow {
+  model: string
+  label: string
+  lab: HalfLifeVendorKey
+  color: string
+  totalTokens: number
+  firstUsed: string
+  /** Index of the highest weekly share (first occurrence), for initial keyboard focus. */
+  peakWeek: number
+  /** Weekly share fractions; null means missing (no recorded row that week). */
+  values: Array<number | null>
+}
+
+export interface ModelHalfLivesWeek {
+  key: string
+  start: string
+  end: string
+  recorded: boolean
+  totalTokens: number
+  zero: boolean
+  singleSource: boolean
+  missingSources: string[]
+  sourceNote: string
+  sources: WeekSourceCoverage[]
+}
+
+export interface ModelHalfLivesData {
+  weeks: ModelHalfLivesWeek[]
+  rows: ModelHalfLifeRow[]
+  labs: HalfLifeLabEntry[]
+  totalModels: number
+  shownModels: number
+  singleSourceWeeks: number
+  showOneSourceLegend: boolean
+  rangeLabel: string
+  subtitle: string
+  axisTicks: HalfLifeAxisTick[]
+}
+
 export interface InsightsTotals {
   totalTokens: number
   modelsUsed: number
@@ -210,7 +370,8 @@ export interface InsightsReport {
   totals: InsightsTotals | null
   topModels: TopModelsData | null
   shareByLab: MonthlyStackChart | null
-  turnover: MonthlyStackChart | null
+  weeklyChampions: WeeklyChampionsData | null
+  modelHalfLives: ModelHalfLivesData | null
   openWeight: OpenWeightChart | null
   stayingPower: StayingPowerData | null
   bill: DeepSeekBillData | null
@@ -253,6 +414,13 @@ export function labForModel(model: string): LabKey {
   if (/^grok/.test(value)) return 'xAI'
   if (/^(cursor|composer|github_bugbot)/.test(value)) return 'Cursor'
   return 'Other'
+}
+
+/** Half-lives vendor mapping: GLM belongs to Z.ai; Kimi stays in Other. */
+export function halfLifeVendorForModel(model: string): HalfLifeVendorKey {
+  const value = model.trim().toLowerCase()
+  if (/^(glm|zhipu)/.test(value)) return 'Z.ai'
+  return labForModel(model)
 }
 
 export function isOpenWeightModel(model: string): boolean {
@@ -315,61 +483,6 @@ function hasMultipleYears(months: ReadonlyArray<string>): boolean {
   return years.size > 1
 }
 
-function quarterKey(date: string): string {
-  const year = date.slice(0, 4)
-  const month = Number(date.slice(5, 7))
-  const quarter = Math.floor((month - 1) / 3) + 1
-  return `${year}-Q${quarter}`
-}
-
-function quarterIndex(year: number, quarter: number): number {
-  return year * 4 + (quarter - 1)
-}
-
-function quarterFromIndex(index: number): { year: number; quarter: number } {
-  const year = Math.floor(index / 4)
-  const quarter = (index % 4) + 1
-  return { year, quarter }
-}
-
-function quarterSeries(months: ReadonlyArray<string>, multiYear: boolean): MonthlyStackSeries[] {
-  const sorted = [...months].sort()
-  if (sorted.length === 0) return []
-  const minMonth = sorted[0]
-  const maxMonth = sorted[sorted.length - 1]
-  const minYear = Number(minMonth.slice(0, 4))
-  const maxYear = Number(maxMonth.slice(0, 4))
-  const minQuarter = Math.floor((Number(minMonth.slice(5, 7)) - 1) / 3) + 1
-  const maxQuarter = Math.floor((Number(maxMonth.slice(5, 7)) - 1) / 3) + 1
-  const firstIndex = quarterIndex(minYear, minQuarter)
-  const lastIndex = quarterIndex(maxYear, maxQuarter)
-  const series: MonthlyStackSeries[] = []
-
-  if (!multiYear) {
-    // Match the prototype's fixed Q4, Q3, Q2, Q1 legend for single-year data.
-    for (let quarter = 4; quarter >= 1; quarter--) {
-      const key = `${minYear}-Q${quarter}`
-      series.push({
-        key,
-        label: `Q${quarter}`,
-        color: QUARTER_COLORS[`Q${quarter}`]
-      })
-    }
-    return series
-  }
-
-  for (let index = lastIndex; index >= firstIndex; index--) {
-    const { year, quarter } = quarterFromIndex(index)
-    const quarterName = `Q${quarter}`
-    series.push({
-      key: `${year}-${quarterName}`,
-      label: `${quarterName} ${year}`,
-      color: QUARTER_COLORS[quarterName]
-    })
-  }
-  return series
-}
-
 function buildStackChart(
   rows: ReadonlyArray<InsightRow>,
   months: ReadonlyArray<string>,
@@ -422,25 +535,6 @@ function buildShareByLab(rows: ReadonlyArray<InsightRow>, months: ReadonlyArray<
     color: LAB_COLORS[lab]
   }))
   return buildStackChart(rows, months, multiYear, series, (row) => labForModel(row.model))
-}
-
-function buildTurnover(rows: ReadonlyArray<InsightRow>, months: ReadonlyArray<string>, multiYear: boolean): MonthlyStackChart {
-  const firstDateByModel = new Map<string, string>()
-  for (const row of rows) {
-    const previous = firstDateByModel.get(row.model)
-    if (previous === undefined || row.date < previous) firstDateByModel.set(row.model, row.date)
-  }
-  const series = quarterSeries(months, multiYear)
-  return buildStackChart(
-    rows,
-    months,
-    multiYear,
-    series,
-    (row) => {
-      const firstDate = firstDateByModel.get(row.model) ?? row.date
-      return quarterKey(firstDate)
-    }
-  )
 }
 
 function buildOpenWeight(rows: ReadonlyArray<InsightRow>, months: ReadonlyArray<string>, multiYear: boolean): OpenWeightChart {
@@ -572,6 +666,544 @@ function buildTopModels(rows: ReadonlyArray<InsightRow>): TopModelsData | null {
     coverageShare,
     subtitle: `${countLabel}, ${formatShareLabel(coverageShare)} of all tokens`,
     models
+  }
+}
+
+type SourceKind = 'agent' | 'source' | 'single'
+
+interface WeeklyRow {
+  date: string
+  model: string
+  tokens: number
+  sourceKey: string
+  sourceLabel: string
+  sourceId: string
+}
+
+interface WeekRecordInternal {
+  key: string
+  start: string
+  end: string
+  recorded: boolean
+  totalTokens: number
+  zero: boolean
+  singleSource: boolean
+  missingSources: string[]
+  sourceNote: string
+  modelTokens: Map<string, number>
+  modelPresent: Set<string>
+  sources: WeekSourceCoverage[]
+}
+
+interface WeeklyAggregate {
+  weeks: WeekRecordInternal[]
+  rows: WeeklyRow[]
+  rangeStart: string
+  rangeEnd: string
+  multiYear: boolean
+  rangeLabel: string
+  sourceLabels: Map<string, string>
+  sourceIds: Map<string, string>
+  availableSourceKeys: string[]
+}
+
+function utcMs(date: string): number {
+  return Date.parse(`${date}T00:00:00Z`)
+}
+
+function formatWeekRange(rangeStart: string, rangeEnd: string): string {
+  if (spansCalendarYears(rangeStart, rangeEnd)) {
+    return `${formatDayWithYear(rangeStart)} – ${formatDayWithYear(rangeEnd)}`
+  }
+  return `${formatDay(rangeStart)} – ${formatDay(rangeEnd)}, ${rangeEnd.slice(0, 4)}`
+}
+
+function sourceKeyFor(
+  point: InsightPoint,
+  sourceIdToAgent: Map<string, string>
+): { key: string; label: string; sourceId: string; kind: SourceKind } {
+  const sourceId = typeof point.sourceId === 'string' ? point.sourceId.trim() : ''
+  const rawAgent =
+    typeof point.agent === 'string' && point.agent.trim()
+      ? point.agent.trim()
+      : (sourceId ? sourceIdToAgent.get(sourceId) ?? '' : '')
+  if (rawAgent) {
+    return {
+      key: `agent:${rawAgent}`,
+      label: displayAgentName(rawAgent),
+      sourceId,
+      kind: 'agent'
+    }
+  }
+  if (sourceId) {
+    return { key: `source:${sourceId}`, label: sourceId, sourceId, kind: 'source' }
+  }
+  return { key: 'single', label: 'Source', sourceId: '', kind: 'single' }
+}
+
+function normalizeWeeklyRows(
+  points: ReadonlyArray<InsightPoint>,
+  sources?: ReadonlyArray<InsightSourceMeta>
+): { rows: WeeklyRow[]; sourceLabels: Map<string, string>; sourceIds: Map<string, string> } {
+  const sourceIdToAgent = new Map<string, string>()
+  if (sources) {
+    for (const source of sources) {
+      if (!source || typeof source.sourceId !== 'string' || typeof source.agent !== 'string') {
+        continue
+      }
+      const id = source.sourceId.trim()
+      const agent = source.agent.trim()
+      if (id && agent) sourceIdToAgent.set(id, agent)
+    }
+  }
+  const rows: WeeklyRow[] = []
+  const sourceLabels = new Map<string, string>()
+  const sourceIds = new Map<string, string>()
+  for (const point of points) {
+    if (!point || typeof point.date !== 'string' || !DATE_PREFIX_RE.test(point.date)) continue
+    if (!(typeof point.totalTokens === 'number' && Number.isFinite(point.totalTokens))) continue
+    if (point.totalTokens < 0) continue
+    const model = typeof point.model === 'string' ? point.model : ''
+    const date = point.date.slice(0, 10)
+    const source = sourceKeyFor(point, sourceIdToAgent)
+    sourceLabels.set(source.key, source.label)
+    if (source.sourceId && source.kind === 'source') {
+      sourceIds.set(source.key, source.sourceId)
+    }
+    rows.push({
+      date,
+      model,
+      tokens: point.totalTokens,
+      sourceKey: source.key,
+      sourceLabel: source.label,
+      sourceId: source.sourceId
+    })
+  }
+  return { rows, sourceLabels, sourceIds }
+}
+
+function buildWeeklyAggregate(
+  points: ReadonlyArray<InsightPoint>,
+  sources?: ReadonlyArray<InsightSourceMeta>
+): WeeklyAggregate | null {
+  const normalized = normalizeWeeklyRows(points, sources)
+  const rows = normalized.rows
+  if (rows.length === 0) return null
+
+  let minDate = rows[0].date
+  let maxDate = rows[0].date
+  for (const row of rows) {
+    if (row.date < minDate) minDate = row.date
+    if (row.date > maxDate) maxDate = row.date
+  }
+  const rangeStart = mondayOfDate(minDate)
+  const rangeEnd = addDaysToDate(mondayOfDate(maxDate), 6)
+  const multiYear = spansCalendarYears(rangeStart, rangeEnd)
+  const rangeLabel = formatWeekRange(rangeStart, rangeEnd)
+
+  const sourceLabels = normalized.sourceLabels
+  const sourceIds = normalized.sourceIds
+  const availableSourceKeys = [...sourceLabels.keys()].sort((left, right) => {
+    const byLabel = (sourceLabels.get(left) ?? left).localeCompare(sourceLabels.get(right) ?? right)
+    if (byLabel !== 0) return byLabel
+    return left.localeCompare(right)
+  })
+
+  const rowsByWeek = new Map<string, WeeklyRow[]>()
+  for (const row of rows) {
+    const weekKey = mondayOfDate(row.date)
+    const list = rowsByWeek.get(weekKey)
+    if (list) list.push(row)
+    else rowsByWeek.set(weekKey, [row])
+  }
+
+  const weeks: WeekRecordInternal[] = []
+  const lastMs = utcMs(mondayOfDate(maxDate))
+  for (let cursor = utcMs(rangeStart); cursor <= lastMs; cursor += 7 * DAY_MS) {
+    const start = new Date(cursor).toISOString().slice(0, 10)
+    const end = addDaysToDate(start, 6)
+    const weekRows = rowsByWeek.get(start) ?? []
+    const modelTokens = new Map<string, number>()
+    const modelPresent = new Set<string>()
+    const sourceDates = new Map<string, Set<string>>()
+    let totalTokens = 0
+    for (const row of weekRows) {
+      totalTokens += row.tokens
+      modelTokens.set(row.model, (modelTokens.get(row.model) ?? 0) + row.tokens)
+      modelPresent.add(row.model)
+      let dates = sourceDates.get(row.sourceKey)
+      if (!dates) {
+        dates = new Set<string>()
+        sourceDates.set(row.sourceKey, dates)
+      }
+      dates.add(row.date)
+    }
+    const recorded = weekRows.length > 0
+    const sourcesForWeek: WeekSourceCoverage[] = availableSourceKeys.map((sourceKey) => {
+      const days = sourceDates.get(sourceKey)?.size ?? 0
+      return {
+        sourceKey,
+        sourceId: sourceIds.get(sourceKey) ?? '',
+        label: sourceLabels.get(sourceKey) ?? sourceKey,
+        days,
+        active: days > 0
+      }
+    })
+    const active = sourcesForWeek.filter((source) => source.active)
+    const missing = sourcesForWeek.filter((source) => !source.active)
+    const singleSource = availableSourceKeys.length > 1 && active.length === 1
+    const missingSources = missing.map((source) => source.label)
+    let sourceNote = ''
+    if (availableSourceKeys.length > 1) {
+      if (!recorded) {
+        sourceNote = 'No records'
+      } else if (singleSource) {
+        const only = active[0]
+        const dayPart = only.days === 1 ? ' · 1 day' : ''
+        sourceNote = `${only.label} only${dayPart} · No ${missingSources.join(', ')} records`
+      } else if (missingSources.length > 0) {
+        sourceNote = `No ${missingSources.join(', ')} records`
+      } else {
+        const partial = sourcesForWeek.some((source) => source.days < 7)
+        if (partial) {
+          sourceNote = `Days recorded · ${sourcesForWeek
+            .map((source) => `${source.label} ${Math.min(7, source.days)}/7`)
+            .join(' · ')}`
+        }
+      }
+    }
+    weeks.push({
+      key: start,
+      start,
+      end,
+      recorded,
+      totalTokens,
+      zero: recorded && totalTokens === 0,
+      singleSource,
+      missingSources,
+      sourceNote,
+      modelTokens,
+      modelPresent,
+      sources: sourcesForWeek
+    })
+  }
+
+  return {
+    weeks,
+    rows,
+    rangeStart,
+    rangeEnd,
+    multiYear,
+    rangeLabel,
+    sourceLabels,
+    sourceIds,
+    availableSourceKeys
+  }
+}
+
+/** Share label for Weekly champions bars, matching the reference one-decimal style. */
+export function formatChampionShare(fraction: number): string {
+  if (!Number.isFinite(fraction) || fraction <= 0) return '0%'
+  if (fraction >= 1) return '100%'
+  const percent = Math.round(fraction * 1000) / 10
+  return `${percent.toFixed(1).replace(/\.0$/, '')}%`
+}
+
+/** Share label for Model half-lives cells/tooltips, matching the reference two-decimal style. */
+export function formatHalfLifeShare(fraction: number | null): string {
+  if (fraction === null || !Number.isFinite(fraction)) return 'No data'
+  if (fraction <= 0) return '0%'
+  if (fraction < 0.0001) return '<0.01%'
+  return `${(fraction * 100).toFixed(2)}%`
+}
+
+function weeklyAxisLabels(weeks: WeekRecordInternal[], multiYear: boolean): string[] {
+  const labels = weeks.map(() => '')
+  if (weeks.length === 0) return labels
+  const step =
+    multiYear && weeks.length > 12
+      ? Math.max(2, Math.ceil(weeks.length / 12))
+      : Math.max(1, Math.ceil(weeks.length / 16))
+  let previousYear = ''
+  for (let index = 0; index < weeks.length; index += step) {
+    const week = weeks[index]
+    const year = week.start.slice(0, 4)
+    const includeYear = multiYear && (index === 0 || year !== previousYear)
+    labels[index] = includeYear ? formatDayWithYear(week.start) : formatDay(week.start)
+    previousYear = year
+  }
+  return labels
+}
+
+function weekDateLabel(start: string): string {
+  return `Week of ${formatDayWithYear(start)}`
+}
+
+function buildWeeklyChampions(aggregate: WeeklyAggregate): WeeklyChampionsData {
+  const overallTokens = new Map<string, number>()
+  const firstUsed = new Map<string, string>()
+  for (const row of aggregate.rows) {
+    overallTokens.set(row.model, (overallTokens.get(row.model) ?? 0) + row.tokens)
+    const previous = firstUsed.get(row.model)
+    if (previous === undefined || row.date < previous) firstUsed.set(row.model, row.date)
+  }
+
+  interface RawChampion {
+    model: string
+    tokens: number
+    share: number
+  }
+  const rawByWeek: Array<RawChampion[] | null> = aggregate.weeks.map((week) => {
+    if (!week.recorded || week.totalTokens <= 0) return null
+    let maxTokens = 0
+    for (const tokens of week.modelTokens.values()) {
+      if (tokens > maxTokens) maxTokens = tokens
+    }
+    if (maxTokens <= 0) return null
+    const champions: RawChampion[] = []
+    for (const [model, tokens] of week.modelTokens) {
+      if (tokens !== maxTokens) continue
+      champions.push({ model, tokens, share: tokens / week.totalTokens })
+    }
+    champions.sort((left, right) => left.model.localeCompare(right.model))
+    return champions.length > 0 ? champions : null
+  })
+
+  const championWeeks = new Map<string, number>()
+  rawByWeek.forEach((champions) => {
+    if (!champions) return
+    for (const champion of champions) {
+      championWeeks.set(champion.model, (championWeeks.get(champion.model) ?? 0) + 1)
+    }
+  })
+  const seriesModels = [...championWeeks.keys()].sort(
+    (left, right) =>
+      (championWeeks.get(right) ?? 0) - (championWeeks.get(left) ?? 0) ||
+      (overallTokens.get(right) ?? 0) - (overallTokens.get(left) ?? 0) ||
+      (firstUsed.get(left) ?? '').localeCompare(firstUsed.get(right) ?? '') ||
+      left.localeCompare(right)
+  )
+  const colors = new Map<string, string>()
+  const series: WeeklyChampionSeriesEntry[] = seriesModels.map((model, index) => {
+    const color = CHAMPION_PALETTE[index % CHAMPION_PALETTE.length]
+    colors.set(model, color)
+    return {
+      model,
+      label: prettifyStayingModel(model),
+      color,
+      weeks: championWeeks.get(model) ?? 0,
+      tokens: overallTokens.get(model) ?? 0
+    }
+  })
+
+  const weeks: WeeklyChampionsWeek[] = aggregate.weeks.map((week, index) => {
+    const raw = rawByWeek[index]
+    const dateLabel = weekDateLabel(week.start)
+    const noteSuffix = week.sourceNote ? `\n${week.sourceNote}` : ''
+    if (!week.recorded) {
+      return {
+        key: week.key,
+        start: week.start,
+        end: week.end,
+        recorded: false,
+        totalTokens: 0,
+        zero: false,
+        singleSource: false,
+        missingSources: [...week.missingSources],
+        sourceNote: week.sourceNote,
+        sources: week.sources.map((source) => ({ ...source })),
+        champions: [],
+        emptyTooltip: `${dateLabel}\nNo records`
+      }
+    }
+    if (!raw) {
+      return {
+        key: week.key,
+        start: week.start,
+        end: week.end,
+        recorded: true,
+        totalTokens: week.totalTokens,
+        zero: true,
+        singleSource: week.singleSource,
+        missingSources: [...week.missingSources],
+        sourceNote: week.sourceNote,
+        sources: week.sources.map((source) => ({ ...source })),
+        champions: [],
+        emptyTooltip: `${dateLabel}\n0% · recorded zero${noteSuffix}`
+      }
+    }
+    const champions: WeeklyChampionEntry[] = raw.map((champion) => {
+      const label = prettifyStayingModel(champion.model)
+      const shareLabel = formatChampionShare(champion.share)
+      return {
+        model: champion.model,
+        label,
+        color: colors.get(champion.model) ?? CHAMPION_PALETTE[0],
+        tokens: champion.tokens,
+        share: champion.share,
+        shareLabel,
+        tooltip: `${label}\n${dateLabel}\n${shareLabel}${noteSuffix}`
+      }
+    })
+    return {
+      key: week.key,
+      start: week.start,
+      end: week.end,
+      recorded: true,
+      totalTokens: week.totalTokens,
+      zero: false,
+      singleSource: week.singleSource,
+      missingSources: [...week.missingSources],
+      sourceNote: week.sourceNote,
+      sources: week.sources.map((source) => ({ ...source })),
+      champions,
+      emptyTooltip: `${dateLabel}\nNo champion`
+    }
+  })
+
+  const singleSourceWeeks = aggregate.weeks.filter((week) => week.singleSource).length
+  return {
+    weeks,
+    series,
+    weekCount: weeks.length,
+    activeWeeks: aggregate.weeks.filter((week) => week.recorded).length,
+    singleSourceWeeks,
+    rangeLabel: aggregate.rangeLabel,
+    subtitle: `${aggregate.rangeLabel} · ${weeks.length} ${weeks.length === 1 ? 'week' : 'weeks'}`,
+    axisLabels: weeklyAxisLabels(aggregate.weeks, aggregate.multiYear),
+    showOneSourceLegend: singleSourceWeeks > 0
+  }
+}
+
+function halfLifeAxisTicks(
+  rangeStart: string,
+  rangeEnd: string,
+  multiYear: boolean
+): HalfLifeAxisTick[] {
+  const startMs = utcMs(rangeStart)
+  const endMs = utcMs(rangeEnd)
+  const totalDays = Math.round((endMs - startMs) / DAY_MS) + 1
+  if (!(totalDays > 0)) return []
+  const ticks: HalfLifeAxisTick[] = []
+  const start = new Date(startMs)
+  const end = new Date(endMs)
+  let year = start.getUTCFullYear()
+  let month = start.getUTCMonth()
+  const endYear = end.getUTCFullYear()
+  const endMonth = end.getUTCMonth()
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    const monthStart = Date.UTC(year, month, 1)
+    if (monthStart >= startMs && monthStart <= endMs) {
+      const diffDays = Math.round((monthStart - startMs) / DAY_MS)
+      const short = MONTH_NAMES[month] ?? String(month + 1)
+      ticks.push({
+        label: multiYear ? `${short} ${year}` : short,
+        position: diffDays / totalDays
+      })
+    }
+    month += 1
+    if (month > 11) {
+      month = 0
+      year += 1
+    }
+  }
+  if (ticks.length === 0) {
+    const startDate = new Date(startMs)
+    const short = MONTH_NAMES[startDate.getUTCMonth()] ?? String(startDate.getUTCMonth() + 1)
+    ticks.push({
+      label: multiYear ? `${short} ${startDate.getUTCFullYear()}` : short,
+      position: 0
+    })
+  }
+  return ticks
+}
+
+function buildModelHalfLives(aggregate: WeeklyAggregate): ModelHalfLivesData {
+  const stats = new Map<string, { tokens: number; firstUsed: string }>()
+  for (const row of aggregate.rows) {
+    const entry = stats.get(row.model)
+    if (!entry) {
+      stats.set(row.model, { tokens: row.tokens, firstUsed: row.date })
+    } else {
+      entry.tokens += row.tokens
+      if (row.date < entry.firstUsed) entry.firstUsed = row.date
+    }
+  }
+  const candidates = [...stats.entries()].filter(([, entry]) => entry.tokens > 0)
+  candidates.sort(
+    (left, right) =>
+      right[1].tokens - left[1].tokens ||
+      left[1].firstUsed.localeCompare(right[1].firstUsed) ||
+      left[0].localeCompare(right[0])
+  )
+  const selected = candidates.slice(0, 25)
+  selected.sort(
+    (left, right) =>
+      left[1].firstUsed.localeCompare(right[1].firstUsed) ||
+      right[1].tokens - left[1].tokens ||
+      left[0].localeCompare(right[0])
+  )
+  const labSet = new Set<HalfLifeVendorKey>()
+  const rows: ModelHalfLifeRow[] = selected.map(([model, entry]) => {
+    const lab = halfLifeVendorForModel(model)
+    labSet.add(lab)
+    const values: Array<number | null> = aggregate.weeks.map((week) => {
+      if (!week.modelPresent.has(model)) return null
+      if (week.totalTokens <= 0) return 0
+      return (week.modelTokens.get(model) ?? 0) / week.totalTokens
+    })
+    let peakWeek = 0
+    let peakValue = -Infinity
+    for (let index = 0; index < values.length; index++) {
+      const value = values[index]
+      if (value === null) continue
+      if (value > peakValue) {
+        peakValue = value
+        peakWeek = index
+      }
+    }
+    return {
+      model,
+      label: prettifyStayingModel(model),
+      lab,
+      color: HALF_LIFE_VENDOR_COLORS[lab],
+      totalTokens: entry.tokens,
+      firstUsed: entry.firstUsed,
+      peakWeek,
+      values
+    }
+  })
+  const labs: HalfLifeLabEntry[] = HALF_LIFE_VENDOR_ORDER.filter((lab) =>
+    labSet.has(lab)
+  ).map((lab) => ({
+    key: lab,
+    label: lab,
+    color: HALF_LIFE_VENDOR_COLORS[lab]
+  }))
+  const weeks: ModelHalfLivesWeek[] = aggregate.weeks.map((week) => ({
+    key: week.key,
+    start: week.start,
+    end: week.end,
+    recorded: week.recorded,
+    totalTokens: week.totalTokens,
+    zero: week.zero,
+    singleSource: week.singleSource,
+    missingSources: [...week.missingSources],
+    sourceNote: week.sourceNote,
+    sources: week.sources.map((source) => ({ ...source }))
+  }))
+  const singleSourceWeeks = aggregate.weeks.filter((week) => week.singleSource).length
+  return {
+    weeks,
+    rows,
+    labs,
+    totalModels: candidates.length,
+    shownModels: rows.length,
+    singleSourceWeeks,
+    showOneSourceLegend: singleSourceWeeks > 0,
+    rangeLabel: aggregate.rangeLabel,
+    subtitle: `Weekly token share · ${aggregate.rangeLabel}`,
+    axisTicks: halfLifeAxisTicks(aggregate.rangeStart, aggregate.rangeEnd, aggregate.multiYear)
   }
 }
 
@@ -719,7 +1351,8 @@ function buildBill(
  */
 export function computeInsightsReport(
   points: ReadonlyArray<InsightPoint>,
-  insightsRaw?: unknown
+  insightsRaw?: unknown,
+  sources?: ReadonlyArray<InsightSourceMeta>
 ): InsightsReport {
   const parsed = parseInsightsExtra(insightsRaw)
   const rows = normalizeRows(points)
@@ -731,7 +1364,8 @@ export function computeInsightsReport(
       totals: null,
       topModels: null,
       shareByLab: null,
-      turnover: null,
+      weeklyChampions: null,
+      modelHalfLives: null,
       openWeight: null,
       stayingPower: null,
       bill: null,
@@ -767,6 +1401,7 @@ export function computeInsightsReport(
     billUsd = total
   }
 
+  const weekly = buildWeeklyAggregate(points, sources)
   return {
     hasUsage: true,
     totals: {
@@ -777,7 +1412,8 @@ export function computeInsightsReport(
     },
     topModels: buildTopModels(rows),
     shareByLab: buildShareByLab(rows, months, multiYear),
-    turnover: buildTurnover(rows, months, multiYear),
+    weeklyChampions: weekly ? buildWeeklyChampions(weekly) : null,
+    modelHalfLives: weekly ? buildModelHalfLives(weekly) : null,
     openWeight: buildOpenWeight(rows, months, multiYear),
     stayingPower: buildStayingPower(rows),
     bill: buildBill(parsed.spend, multiYear),

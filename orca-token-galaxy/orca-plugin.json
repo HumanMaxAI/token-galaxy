@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "token-galaxy",
   "name": "Token Galaxy",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Import local usage summaries and inspect Token Galaxy plus an Insights dashboard. No network, no worker.",
   "engines": {
     "orca": ">=1.4.291"

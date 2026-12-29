@@ -19,7 +19,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -287,19 +286,118 @@ def format_tokens(value: int) -> str:
     return f"{text}M"
 
 
-def chrome_path() -> str:
-    override = os.environ.get("CHROME")
+PLAYWRIGHT_BROWSERS_PATH_ENV = "PLAYWRIGHT_BROWSERS_PATH"
+BROWSER_ISOLATION_FLAGS = ("--use-mock-keychain", "--password-store=basic")
+_PLAYWRIGHT_CHROMIUM_RELATIVE_CANDIDATES = (
+    "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "chrome-headless-shell-mac-x64/chrome-headless-shell",
+    "chrome-headless-shell-linux64/chrome-headless-shell",
+    "chrome-linux/chrome-headless-shell",
+    "chrome-mac/headless_shell",
+    "chrome-headless-shell-win64/chrome-headless-shell.exe",
+    "chrome-headless-shell-win32/chrome-headless-shell.exe",
+    "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-linux/chrome",
+    "chrome-linux64/chrome",
+    "chrome-win/chrome.exe",
+    "chrome-win64/chrome.exe",
+)
+
+
+def _playwright_cache_roots() -> list[Path]:
+    override = os.environ.get(PLAYWRIGHT_BROWSERS_PATH_ENV, "").strip()
     if override:
-        return override
-    mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-    if mac.exists():
-        return str(mac)
-    for name in ("google-chrome", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
+        root = Path(override).expanduser()
+        return [root] if root.is_dir() else []
+    home = Path.home()
+    roots = [
+        home / "Library" / "Caches" / "ms-playwright",
+        home / ".cache" / "ms-playwright",
+    ]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        roots.append(Path(local) / "ms-playwright")
+    return roots
+
+
+def _playwright_browser_dir_priority(directory: Path) -> int:
+    if directory.name.startswith("chromium_headless_shell-"):
+        return 1
+    if directory.name.startswith("chromium-"):
+        return 0
+    return -1
+
+
+def _playwright_browser_dir_version(directory: Path) -> int:
+    digits = "".join(char for char in directory.name if char.isdigit())
+    return int(digits) if digits else 0
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def find_playwright_chromium() -> str | None:
+    """Return a Playwright-bundled Chromium executable, or None.
+
+    Only Playwright's own browser cache is searched. System or owner browsers
+    are never considered, so a missing Playwright Chromium stops this script
+    instead of launching another browser.
+    """
+    for cache_root in _playwright_cache_roots():
+        try:
+            resolved_root = cache_root.resolve()
+        except OSError:
+            continue
+        if not resolved_root.is_dir():
+            continue
+        try:
+            directories = [
+                entry
+                for entry in resolved_root.iterdir()
+                if entry.is_dir() and _playwright_browser_dir_priority(entry) >= 0
+            ]
+        except OSError:
+            continue
+        directories.sort(
+            key=lambda entry: (
+                _playwright_browser_dir_priority(entry),
+                _playwright_browser_dir_version(entry),
+                entry.name,
+            ),
+            reverse=True,
+        )
+        for directory in directories:
+            for relative in _PLAYWRIGHT_CHROMIUM_RELATIVE_CANDIDATES:
+                candidate = directory / relative
+                try:
+                    resolved = candidate.resolve()
+                except OSError:
+                    continue
+                if not resolved.is_file() or not os.access(resolved, os.X_OK):
+                    continue
+                if not _is_within(resolved, resolved_root):
+                    continue
+                return str(resolved)
+    return None
+
+
+def playwright_chromium_path() -> str:
+    browser = find_playwright_chromium()
+    if browser:
+        return browser
     raise SystemExit(
-        "Chrome/Chromium was not found. Set CHROME to its executable path and run again."
+        "Playwright bundled Chromium was not found in the Playwright browser cache; "
+        "no system browser will be launched. Set PLAYWRIGHT_BROWSERS_PATH if the "
+        "Playwright browsers are installed in a custom location."
     )
 
 
@@ -309,16 +407,30 @@ PAYLOAD_RE = re.compile(
 SUMMARY_RE = re.compile(r'<p id="sum">(.*?)</p>', re.S)
 
 
-def run_chrome(
-    chrome: str,
+def assert_required_browser_flags(command: list[str]) -> None:
+    for flag in BROWSER_ISOLATION_FLAGS:
+        if flag not in command:
+            raise RuntimeError(f"Browser launch is missing required isolation flag {flag}.")
+    user_data_dirs = [
+        argument for argument in command if argument.startswith("--user-data-dir=")
+    ]
+    if len(user_data_dirs) != 1 or not user_data_dirs[0].split("=", 1)[1]:
+        raise RuntimeError(
+            "Browser launch must use exactly one non-empty --user-data-dir= temporary profile."
+        )
+
+
+def browser_command(
+    browser: str,
     url: str,
+    profile_dir: Path,
     *,
     window_size: tuple[int, int] | None = None,
     screenshot: Path | None = None,
     dump_dom: bool = False,
-) -> subprocess.CompletedProcess[str]:
+) -> list[str]:
     command = [
-        chrome,
+        browser,
         "--headless=new",
         "--disable-gpu",
         "--no-sandbox",
@@ -328,6 +440,8 @@ def run_chrome(
         "--disable-component-update",
         "--disable-sync",
         "--hide-scrollbars",
+        *BROWSER_ISOLATION_FLAGS,
+        f"--user-data-dir={profile_dir}",
         f"--force-device-scale-factor={SCALE}",
         "--virtual-time-budget=4000",
     ]
@@ -338,7 +452,28 @@ def run_chrome(
     if dump_dom:
         command.append("--dump-dom")
     command.append(url)
-    return subprocess.run(command, text=True, capture_output=True, timeout=180)
+    assert_required_browser_flags(command)
+    return command
+
+
+def run_browser(
+    browser: str,
+    url: str,
+    *,
+    window_size: tuple[int, int] | None = None,
+    screenshot: Path | None = None,
+    dump_dom: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory(prefix="token-galaxy-browser-profile-") as profile_dir:
+        command = browser_command(
+            browser,
+            url,
+            Path(profile_dir),
+            window_size=window_size,
+            screenshot=screenshot,
+            dump_dom=dump_dom,
+        )
+        return subprocess.run(command, text=True, capture_output=True, timeout=180)
 
 
 def save_cropped_screenshot(raw: Path, destination: Path, *, quantize_if_large: bool) -> tuple[int, int]:
@@ -377,7 +512,7 @@ def save_cropped_screenshot(raw: Path, destination: Path, *, quantize_if_large: 
 
 
 def main() -> int:
-    chrome = chrome_path()
+    browser = playwright_chromium_path()
     with tempfile.TemporaryDirectory(prefix="token-galaxy-demo-") as temp_name:
         temp = Path(temp_name)
         home, cursor_csv, expected_total, monthly_totals = make_synthetic_home(temp)
@@ -462,8 +597,8 @@ def main() -> int:
             if not (active[0] < peak < active[-1]):
                 raise SystemExit(f"Model {model} does not rise and fall around a peak.")
 
-        galaxy_summary = run_chrome(
-            chrome, page.resolve().as_uri(), dump_dom=True
+        galaxy_summary = run_browser(
+            browser, page.resolve().as_uri(), dump_dom=True
         ).stdout
         summary_match = SUMMARY_RE.search(galaxy_summary)
         if not summary_match:
@@ -485,8 +620,8 @@ def main() -> int:
             ),
             encoding="utf-8",
         )
-        insights_dom = run_chrome(
-            chrome, insights_html.resolve().as_uri(), dump_dom=True
+        insights_dom = run_browser(
+            browser, insights_html.resolve().as_uri(), dump_dom=True
         ).stdout
         if "Top models" not in insights_dom or "How each tool works" not in insights_dom:
             raise SystemExit("Headless Chrome did not render the Insights page.")
@@ -495,16 +630,16 @@ def main() -> int:
 
         galaxy_raw = temp / "galaxy-raw.png"
         insights_raw = temp / "insights-raw.png"
-        galaxy_shot = run_chrome(
-            chrome,
+        galaxy_shot = run_browser(
+            browser,
             page.resolve().as_uri(),
             window_size=(CSS_WIDTH, 1500),
             screenshot=galaxy_raw,
         )
         if galaxy_shot.returncode != 0 or not galaxy_raw.exists():
             raise SystemExit(galaxy_shot.stderr or "Galaxy screenshot failed.")
-        insights_shot = run_chrome(
-            chrome,
+        insights_shot = run_browser(
+            browser,
             insights_html.resolve().as_uri(),
             window_size=(CSS_WIDTH, 3000),
             screenshot=insights_raw,

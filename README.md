@@ -27,11 +27,30 @@ and makes no network requests.
 
 ## Insights
 
-The **Insights** page summarizes the same usage in nine blocks: four totals,
-Top models, Share by lab, Model turnover, Open-weight share, Staying power,
-Open-weight cost (when a DeepSeek platform export is supplied), Weekly rhythm,
-and How each tool works. Hover or focus any bar, row or heat-map cell to see
-the exact numbers.
+The **Insights** page summarizes the same usage in ten blocks: four totals,
+Top models, Share by lab, Weekly champions, Model half-lives, Open-weight
+share, Staying power, Open-weight cost (when a DeepSeek platform export is
+supplied), Weekly rhythm, and How each tool works. Hover or focus any bar, row
+or heat-map cell to see the exact numbers.
+
+**Weekly champions** draws one bar per natural week (Monday to Sunday). Its
+height is that week's champion model's share of the week's recorded tokens,
+colored by model with a legend. Tied champions show side-separated bars with
+their shared percentage; models not shown in the legend still count in the
+denominator. Empty weeks stay blank; a recorded zero week gets a small zero
+marker distinct from a missing week. When several sources are available and a
+week has records from only one of them, that week is marked **One source**.
+**Model half-lives** shows up to 25 models by interval usage, ordered by first
+appearance, as one-row area charts colored by vendor. GLM models use the Z.ai
+purple (`#9887ef`) and are labeled **Z.ai** in the legend; Kimi remains
+**Other**; the other charts keep their existing lab grouping and colors. All
+rows share the true natural-week timeline and the same weekly-share scale (not
+aligned by peak),
+with all unshown models in the denominator. Missing model-weeks stay blank,
+recorded zeros are marked, and single-source weeks get the shaded column and
+**One source** legend key. Both charts respect the imported dataset scope,
+combine all available sources/deduplicated exports, and update the panel, the
+standalone page and the Insights full-page PNG export.
 
 ## Save image
 
@@ -39,6 +58,11 @@ Both the standalone page and the Orca plugin add a **Save image** button to the
 header once data is loaded, under the product title **Token Galaxy** and its
 subtitle **My State of AI**. It opens a preview dialog that exports the current
 view offline, without reading any extra files or making network requests:
+
+The header shows the product version (`v0.5.0`) in small gray text beside
+**Token Galaxy** on both **Galaxy** and **Insights**, in the standalone page
+and the Orca plugin. Exported images contain only the title and subtitle; they
+never include the version.
 
 - **Galaxy** keeps the current filters and chart style (Tokens / Balanced /
   Share, By model / By agent, Week / Month, Galaxy / Classic, legend
@@ -51,8 +75,9 @@ view offline, without reading any extra files or making network requests:
 - **Insights** exports **Full page** by default: one adaptive-height PNG at
   1200 CSS px @ 2× (2400 px wide) from the `Token Galaxy` / `My State of AI`
   heading through the last `How each tool works` table, including every
-  section, legend and caption below the fold. Page controls, hover tooltips
-  and scrollbars are removed.
+  section, legend and caption below the fold, including **Weekly champions**
+  and **Model half-lives**. Page controls, hover tooltips and scrollbars are
+  removed.
   The preview can be zoomed (20%–200%, Fit width, 100%) and scrolled; the
   export is the same complete long image at any viewport width or scroll
   position.
@@ -153,6 +178,48 @@ It offers the same **Galaxy** and **Insights** views, imports user-selected
 sanitized usage JSON, and stores its own data in plugin storage; it has no
 worker, no network access and no log scanning. See
 [orca-token-galaxy/README.md](orca-token-galaxy/README.md).
+
+### Install the panel
+
+Requires Orca 1.4.291 or newer. The plugin requests only the `storage:own`
+permission and runs as `sandboxed-ui` with no worker and no `main` entry.
+
+```sh
+git clone https://github.com/HumanMaxAI/token-galaxy
+cd token-galaxy
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+Orca lists the requested permissions and prints a complete command ending in
+`--approve`; run that printed command once more to finish installing. Install
+the `orca-token-galaxy` subfolder, not the repository root (the repository root
+has no plugin manifest).
+
+After installing, open **Token Galaxy** in Orca's right sidebar. Click
+**Import JSON** and choose a usage summary JSON file. From the repository root,
+generate a Claude Code summary with:
+
+```sh
+python3 scripts/claude_usage.py --out claude_usage.json
+```
+
+Then import `claude_usage.json` in the panel. The other collectors in
+`scripts/` produce compatible JSON the same way: Codex with `python3
+scripts/codex_usage.py --out codex_usage_export` (import
+`codex_usage_export/codex_usage.json`), DeepSeek Harness with `python3
+scripts/deepseek_usage.py --out deepseek_usage.json` (requires `zstd`), and
+Cursor with `python3 scripts/cursor_usage.py path/to/cursor-export.csv --out
+cursor_usage.json`. Python 3.11 or newer is required for the collectors.
+
+To update:
+
+```sh
+cd token-galaxy
+git pull
+orca plugin install "$PWD/orca-token-galaxy"
+```
+
+If Orca prints a new command with `--approve`, run that printed command again.
 
 The standalone page and the plugin share the Galaxy, Insights and rendering
 code in `orca-token-galaxy/src/`. The standalone HTML template is bundled from
