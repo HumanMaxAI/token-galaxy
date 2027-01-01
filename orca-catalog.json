@@ -10,19 +10,19 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/HumanMaxAI/token-galaxy.git",
-        "ref": "v0.6.1",
+        "ref": "v0.6.2",
         "path": "orca-token-galaxy"
       },
-      "description": "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
+      "description": "Shows daily token usage per model. Reads Claude Code, Codex and DeepSeek Harness records automatically; imports Gemini CLI, OpenCode (including OpenRouter models), Antigravity and Cursor usage from JSON. Runs with your user account's access; written to only read usage records. No network requests.",
       "categories": [
         "panels",
         "analytics"
       ],
       "releases": [
         {
-          "version": "0.6.1",
-          "commit": "0c5042dd38f9a9d477be2b5ebbacfc7ef9815b11",
-          "contentHash": "670155141d5b64e514c25e7f67e3aed8f7bd10e920c69efece0b092c3f67453e",
+          "version": "0.6.2",
+          "commit": "0021e85539de4c6e6ec2a809d9ef31c8dc2adce5",
+          "contentHash": "aec65ea517ac33831d01a0687394a62e988c3a947d0889c2bc5901271a751bcc",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.325",
           "name": "Token Galaxy",
@@ -38,7 +38,7 @@
           "license": "MIT",
           "repository": "https://github.com/HumanMaxAI/token-galaxy",
           "updatedAt": "2026-12-29",
-          "changelog": "Updated the marketplace description, added the cover and screenshots, and gave saved images file names with the view and date.",
+          "changelog": "Shortened the marketplace description so it is no longer cut off. No feature changes.",
           "images": {
             "cover": {
               "path": "orca-token-galaxy/images/cover.png",
