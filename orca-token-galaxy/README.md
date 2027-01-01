@@ -81,7 +81,7 @@ From the public repository:
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.1
+git checkout v0.6.2
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
@@ -150,7 +150,7 @@ The panel follows the layout in `docs/design-prototype.html`:
 
 - Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
   Galaxy), **Save image** (visible once data is loaded), and **Import JSON**.
-  The product title **Token Galaxy** is followed by the version (`v0.6.1`) in
+  The product title **Token Galaxy** is followed by the version (`v0.6.2`) in
   small gray text beside the title and then the subtitle **My State of AI**
   (exact, no trailing period) at every panel width. The version stays visible
   on both **Galaxy** and **Insights** and on the standalone page, with or

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "token-galaxy"
-version = "0.6.1"
+version = "0.6.2"
 description = "Generate one offline Token Galaxy HTML page from local AI coding usage records"
 readme = "README.md"
 requires-python = ">=3.11"

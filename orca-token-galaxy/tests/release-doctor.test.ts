@@ -20,7 +20,7 @@ describe('release documentation and public package', () => {
     const tool = await loadTool()
     assert.equal(
       manifest.description,
-      "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
+      "Shows daily token usage per model. Reads Claude Code, Codex and DeepSeek Harness records automatically; imports Gemini CLI, OpenCode (including OpenRouter models), Antigravity and Cursor usage from JSON. Runs with your user account's access; written to only read usage records. No network requests."
     )
     assert.equal(manifest.execution, 'trusted-worker')
     assert.equal(manifest.main, 'src/worker.ts')
@@ -83,6 +83,17 @@ describe('release documentation and public package', () => {
         assert.ok(!text.includes(phrase), `${relative} still contains ${phrase}`)
       }
     }
+  })
+
+  test('manifest description fits the marketplace limit', () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')
+    ) as Record<string, any>
+    assert.equal(typeof manifest.description, 'string')
+    assert.ok(
+      manifest.description.length <= 300,
+      `manifest description is ${manifest.description.length} characters; the marketplace limit is 300`
+    )
   })
 
   test('first-open text matches the panel and READMEs disclose calls and active hours', () => {

@@ -59,7 +59,7 @@ header once data is loaded, under the product title **Token Galaxy** and its
 subtitle **My State of AI**. It opens a preview dialog that exports the current
 view offline, without reading any extra files or making network requests:
 
-The header shows the product version (`v0.6.1`) in small gray text beside
+The header shows the product version (`v0.6.2`) in small gray text beside
 **Token Galaxy** on both **Galaxy** and **Insights**, in the standalone page
 and the Orca plugin. Exported images contain only the title and subtitle; they
 never include the version.
@@ -280,7 +280,7 @@ production use, install a reviewed tag instead of tracking the default branch.
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.1
+git checkout v0.6.2
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 

@@ -27,7 +27,7 @@ export const PUBLIC_ALLOWLIST_PATTERNS = [
 export const STALE_PHRASES = ['no worker', 'no log scanning', 'sandboxed-ui']
 
 export const PLUGIN_DESCRIPTION =
-  "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
+  "Shows daily token usage per model. Reads Claude Code, Codex and DeepSeek Harness records automatically; imports Gemini CLI, OpenCode (including OpenRouter models), Antigravity and Cursor usage from JSON. Runs with your user account's access; written to only read usage records. No network requests."
 
 const FORBIDDEN_PATTERNS = [
   ['home_path', /\/Users\/[A-Za-z0-9._-]+\//],

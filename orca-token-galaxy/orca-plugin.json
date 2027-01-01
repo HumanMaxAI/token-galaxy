@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "token-galaxy",
   "name": "Token Galaxy",
-  "version": "0.6.1",
-  "description": "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
+  "version": "0.6.2",
+  "description": "Shows daily token usage per model. Reads Claude Code, Codex and DeepSeek Harness records automatically; imports Gemini CLI, OpenCode (including OpenRouter models), Antigravity and Cursor usage from JSON. Runs with your user account's access; written to only read usage records. No network requests.",
   "engines": {
     "orca": ">=1.4.325"
   },

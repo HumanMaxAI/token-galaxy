@@ -48,7 +48,7 @@ tool works。把鼠标悬停或键盘聚焦在任意条形、行或热力图格�
 页面和导出的图片都保留主标题 **Token Galaxy**，副标题统一为 **My State of
 AI**（无句号）：
 
-标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.6.1`，独立页面和
+标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.6.2`，独立页面和
 Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片只保留主标题
 和副标题，不含版本号。
 
@@ -237,7 +237,7 @@ How each tool works。费用仍只来自手动导入；自动与手动重叠的�
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.1
+git checkout v0.6.2
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
