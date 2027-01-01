@@ -2,14 +2,28 @@
   "manifestVersion": 2,
   "id": "token-galaxy",
   "name": "Token Galaxy",
-  "version": "0.6.0",
-  "description": "Shows daily token usage per model from the Claude Code, Codex and DeepSeek Harness records on the computer running Orca. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
+  "version": "0.6.1",
+  "description": "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
   "engines": {
     "orca": ">=1.4.325"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Token Galaxy cover: a year of AI model usage as flowing colored bands, with demo data"
+  },
+  "screenshots": [
+    {
+      "path": "images/galaxy.png",
+      "alt": "The Galaxy view showing token usage per model by month, with demo data"
+    },
+    {
+      "path": "images/insights.png",
+      "alt": "The Insights view with charts about model usage, with demo data"
+    }
+  ],
   "contributes": {
     "panels": [
       {

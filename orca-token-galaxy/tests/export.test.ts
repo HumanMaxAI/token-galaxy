@@ -6,7 +6,6 @@ import { computeInsightsReport, type InsightPoint } from '../src/data/insights'
 import {
   buildGalaxyExportSpec,
   formatGalaxyDateRange,
-  galaxyExportFilename,
   GALAXY_EXPORT_SIZES,
   type GalaxyExportInput
 } from '../src/export/galaxy-image'
@@ -188,7 +187,7 @@ describe('export limits', () => {
 })
 
 describe('Galaxy export spec', () => {
-  test('Wide and Square have the confirmed pixel sizes and filenames', () => {
+  test('Wide and Square have the confirmed pixel sizes', () => {
     assert.equal(PRODUCT_TITLE, 'Token Galaxy')
     assert.equal(PRODUCT_SUBTITLE, 'My State of AI')
     assert.ok(!PRODUCT_SUBTITLE.endsWith('.'))
@@ -196,21 +195,16 @@ describe('Galaxy export spec', () => {
     assert.equal(GALAXY_EXPORT_SIZES.wide.height, 1080)
     assert.equal(GALAXY_EXPORT_SIZES.square.width, 1080)
     assert.equal(GALAXY_EXPORT_SIZES.square.height, 1080)
-    assert.equal(galaxyExportFilename('wide'), 'token-galaxy-wide.png')
-    assert.equal(galaxyExportFilename('square'), 'token-galaxy-square.png')
-
     const { input } = galaxyInput(basicRows)
     const wide = buildGalaxyExportSpec(input)
     assert.equal(wide.width, 1920)
     assert.equal(wide.height, 1080)
-    assert.equal(wide.filename, 'token-galaxy-wide.png')
     assert.equal(wide.productTitle, PRODUCT_TITLE)
     assert.equal(wide.productSubtitle, PRODUCT_SUBTITLE)
 
     const square = buildGalaxyExportSpec({ ...input, size: 'square' })
     assert.equal(square.width, 1080)
     assert.equal(square.height, 1080)
-    assert.equal(square.filename, 'token-galaxy-square.png')
     assert.equal(square.productTitle, PRODUCT_TITLE)
     assert.equal(square.productSubtitle, PRODUCT_SUBTITLE)
   })
@@ -647,7 +641,7 @@ describe('Insights export layout', () => {
 
 describe('save adapters', () => {
   const request: ExportSaveRequest = {
-    suggestedName: 'token-galaxy-wide.png',
+    suggestedName: 'token-galaxy-by-model-2027-01-02.png',
     mimeType: 'image/png',
     data: new Uint8Array([137, 80, 78, 71]).buffer
   }
@@ -663,7 +657,7 @@ describe('save adapters', () => {
     })
     assert.equal(await handler(request), 'saved')
     assert.equal(calls.length, 1)
-    assert.equal(calls[0].suggestedName, 'token-galaxy-wide.png')
+    assert.equal(calls[0].suggestedName, 'token-galaxy-by-model-2027-01-02.png')
     assert.equal(calls[0].mimeType, 'image/png')
     assert.equal(calls[0].data.byteLength, 4)
 
@@ -733,7 +727,7 @@ describe('save adapters', () => {
     assert.equal(captured.blob?.type, 'image/png')
     assert.equal(captured.blob?.size, 4)
     assert.equal(link.href, 'blob:test-url')
-    assert.equal(link.download, 'token-galaxy-wide.png')
+    assert.equal(link.download, 'token-galaxy-by-model-2027-01-02.png')
     assert.equal(link.rel, 'noopener')
     assert.equal(link.style.display, 'none')
     assert.equal(link.clicks, 1)

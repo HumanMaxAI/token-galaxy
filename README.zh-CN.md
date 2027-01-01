@@ -48,7 +48,7 @@ tool works。把鼠标悬停或键盘聚焦在任意条形、行或热力图格�
 页面和导出的图片都保留主标题 **Token Galaxy**，副标题统一为 **My State of
 AI**（无句号）：
 
-标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.6.0`，独立页面和
+标题栏会在 **Token Galaxy** 旁边用小号灰字显示版本号 `v0.6.1`，独立页面和
 Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片只保留主标题
 和副标题，不含版本号。
 
@@ -67,6 +67,11 @@ Orca 插件的 **Galaxy** 与 **Insights** 两页都能看到；导出的图片�
 - **Cancel**（或 Esc、点击遮罩）关闭对话框且不写文件，也不会改变当前页面。
   超过上限（单边 16,384 px 或 64 MP）、PNG 生成失败或保存失败时会明确提示并
   提供 **Retry**，绝不裁剪或静默保存。
+- 默认文件名使用点击 **Save PNG** 那一刻的本地日期和当前视图：
+  `token-galaxy-by-model-YYYY-MM-DD.png` 或
+  `token-galaxy-by-tool-YYYY-MM-DD.png`（Square 在日期前加 `-square`），
+  Insights 为 `token-insights-YYYY-MM-DD.png`。同一天再次保存同一视图时默认名
+  相同；保存窗口里仍可改名。
 - 独立页面的 **Save PNG** 通过临时 blob 链接本地下载；Orca 插件使用 Orca 的
   保存对话框（`files.saveAs`），只需点击，不会给插件清单增加任何权限。
 
@@ -232,7 +237,7 @@ How each tool works。费用仍只来自手动导入；自动与手动重叠的�
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.0
+git checkout v0.6.1
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 

@@ -20,7 +20,7 @@ describe('release documentation and public package', () => {
     const tool = await loadTool()
     assert.equal(
       manifest.description,
-      "Shows daily token usage per model from the Claude Code, Codex and DeepSeek Harness records on the computer running Orca. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
+      "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
     )
     assert.equal(manifest.execution, 'trusted-worker')
     assert.equal(manifest.main, 'src/worker.ts')

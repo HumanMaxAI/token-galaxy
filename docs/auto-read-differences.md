@@ -23,7 +23,7 @@ intentional and each has its own automated test.
 
 - Reading a file may update its access time. The approval text does not claim
   that reading leaves no traces.
-- Install a reviewed tag (`v0.6.0`) rather than tracking the default branch.
+- Install a reviewed tag (`v0.6.1`) rather than tracking the default branch.
 - Development dependencies stay in the repository root. `orca plugin inspect`
   lists no `node_modules`, and the plugin folder has no `node_modules`.
 - `engines.orca` is `>=1.4.325`. That release is the one whose built-in Node,

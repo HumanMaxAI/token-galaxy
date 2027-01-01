@@ -2875,7 +2875,18 @@ window.addEventListener('load', () => {
       await wait(20);
       result.escapeHidden = halfTip.hidden;
 
-      // Full-page PNG export preview from the same page.
+      // Full-page PNG export preview from the same page, with a fixed local date.
+      const RealDate = win.Date;
+      const fixedMs = new RealDate(2027, 0, 15, 12, 0, 0).getTime();
+      const MockDate = function (...args) {
+        if (!new.target) return new RealDate(fixedMs).toString();
+        return args.length === 0 ? new RealDate(fixedMs) : new RealDate(...args);
+      };
+      MockDate.now = () => fixedMs;
+      MockDate.parse = RealDate.parse;
+      MockDate.UTC = RealDate.UTC;
+      MockDate.prototype = RealDate.prototype;
+      win.Date = MockDate;
       doc.getElementById('tg-save-image').click();
       const overlay = doc.getElementById('tg-export-overlay');
       let tries = 0;
@@ -3099,7 +3110,7 @@ class InsightsBrowserTests(unittest.TestCase):
         self.assertEqual(exported["sectionsMeta"], "10 / 10")
         self.assertEqual(exported["width"], 2400)
         self.assertGreater(exported["height"], 3000)
-        self.assertEqual(exported["filename"], "token-galaxy-insights.png")
+        self.assertEqual(exported["filename"], "token-insights-2027-01-15.png")
         self.assertIsNotNone(exported["canvas"])
         self.assertEqual(exported["canvas"][0], 2400)
         self.assertEqual(exported["canvas"][1], exported["height"])
@@ -3143,6 +3154,234 @@ class InsightsBrowserTests(unittest.TestCase):
         self.assertEqual(exported["width"], 2400)
         self.assertGreater(exported["height"], 3000)
         self.assertGreater(exported["canvas"][2], 50000)
+
+
+EXPORT_FILENAME_BROWSER_SCRIPT = """
+<script>
+window.addEventListener('load', () => {
+  const frame = document.getElementById('frame');
+  const win = frame.contentWindow;
+  const doc = frame.contentDocument;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  (async () => {
+    try {
+      const RealDate = win.Date;
+      let fixedMs = new RealDate(2027, 0, 15, 12, 0, 0).getTime();
+      const MockDate = function (...args) {
+        if (!new.target) return new RealDate(fixedMs).toString();
+        return args.length === 0 ? new RealDate(fixedMs) : new RealDate(...args);
+      };
+      MockDate.now = () => fixedMs;
+      MockDate.parse = RealDate.parse;
+      MockDate.UTC = RealDate.UTC;
+      MockDate.prototype = RealDate.prototype;
+      win.Date = MockDate;
+
+      const downloads = [];
+      win.HTMLAnchorElement.prototype.click = function () {
+        if (this.download) downloads.push(this.download);
+      };
+      // Keep the virtual clock deterministic: the save flow and anchor handler
+      // still run for real, while PNG encoding is stubbed for this name test.
+      win.HTMLCanvasElement.prototype.toBlob = function (callback) {
+        callback(new win.Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+      };
+      const waitReady = async () => {
+        const overlay = doc.getElementById('tg-export-overlay');
+        let tries = 0;
+        while ((overlay.dataset.state === 'busy' || !overlay.dataset.state) && tries < 200) {
+          await wait(25);
+          tries += 1;
+        }
+        if (overlay.dataset.state !== 'ready') {
+          throw new Error(
+            'export not ready: ' + overlay.dataset.state +
+            ' kind=' + (overlay.dataset.errorKind || '') +
+            ' notice=' + (doc.getElementById('tg-export-notice-text')?.textContent || '')
+          );
+        }
+        return overlay;
+      };
+      const saveCurrent = async () => {
+        const before = downloads.length;
+        doc.getElementById('tg-export-save').click();
+        let tries = 0;
+        while (downloads.length === before && tries < 200) {
+          await wait(10);
+          tries += 1;
+        }
+        if (downloads.length === before) throw new Error('download was not triggered');
+        await wait(20);
+        return downloads[downloads.length - 1];
+      };
+      const openGalaxy = async () => {
+        const overlay = doc.getElementById('tg-export-overlay');
+        if (!overlay.hidden) {
+          doc.getElementById('tg-export-cancel').click();
+          await wait(20);
+        }
+        doc.getElementById('tg-save-image').click();
+        return await waitReady();
+      };
+      const openInsights = async () => {
+        doc.getElementById('tg-save-image').click();
+        return await waitReady();
+      };
+
+      await wait(250);
+      const result = { names: {} };
+
+      await openGalaxy();
+      result.names.modelWide = await saveCurrent();
+
+      await openGalaxy();
+      doc.getElementById('tg-export-size-square').click();
+      await waitReady();
+      result.names.modelSquare = await saveCurrent();
+
+      doc.querySelectorAll('#grp button')[1].click();
+      await wait(80);
+      await openGalaxy();
+      result.names.toolWide = await saveCurrent();
+
+      await openGalaxy();
+      doc.getElementById('tg-export-size-square').click();
+      await waitReady();
+      result.names.toolSquare = await saveCurrent();
+
+      doc.querySelector('[data-testid="page-insights"]').click();
+      await wait(400);
+      await openInsights();
+      result.names.insights = await saveCurrent();
+
+      doc.querySelector('[data-testid="page-galaxy"]').click();
+      await wait(400);
+      doc.querySelectorAll('#grp button')[0].click();
+      await wait(80);
+
+      fixedMs = new RealDate(2027, 0, 15, 23, 59, 0).getTime();
+      doc.getElementById('tg-save-image').click();
+      const midnightOverlay = await waitReady();
+      const previewName = midnightOverlay.dataset.filename;
+      fixedMs = new RealDate(2027, 0, 16, 0, 1, 0).getTime();
+      const beforeMidnightSave = downloads.length;
+      doc.getElementById('tg-export-save').click();
+      const clickName = midnightOverlay.dataset.filename;
+      let midnightTries = 0;
+      while (downloads.length === beforeMidnightSave && midnightTries < 200) {
+        await wait(10);
+        midnightTries += 1;
+      }
+      const savedName = downloads[downloads.length - 1];
+      await wait(20);
+      result.midnight = {
+        previewName,
+        savedName,
+        clickName
+      };
+
+      fixedMs = new RealDate(2027, 0, 16, 12, 0, 0).getTime();
+      await openGalaxy();
+      const first = await saveCurrent();
+      await openGalaxy();
+      const second = await saveCurrent();
+      result.repeat = { first, second };
+
+      const resultNode = document.createElement('pre');
+      resultNode.id = 'tg-export-filename-result';
+      resultNode.textContent = JSON.stringify(result);
+      document.body.append(resultNode);
+      const output = document.createElement('pre');
+      output.id = 'tg-export-filename-output';
+      output.textContent = JSON.stringify({ error: null });
+      document.body.append(output);
+    } catch (error) {
+      const output = document.createElement('pre');
+      output.id = 'tg-export-filename-output';
+      output.textContent = JSON.stringify({ error: String((error && error.stack) || error) });
+      document.body.append(output);
+    }
+  })();
+});
+</script>
+"""
+
+
+class ExportFilenameBrowserTests(unittest.TestCase):
+    """Standalone page save names with synthetic data and a fixed local clock."""
+
+    def setUp(self) -> None:
+        self.browser = find_playwright_chromium()
+        if not self.browser:
+            self.skipTest(browser_unavailable_message())
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "export-browser.html").write_text(
+            html_module.render_html(insights_browser_payload()), encoding="utf-8"
+        )
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_standalone_default_names_use_click_time_local_date(self) -> None:
+        wrapper = self.root / "export-wrapper.html"
+        wrapper.write_text(
+            '<!doctype html><meta charset="utf-8">'
+            "<style>html,body{margin:0;background:#05060a}iframe{display:block;"
+            "width:900px;height:2200px;border:0}</style>"
+            '<iframe id="frame" src="export-browser.html"></iframe>'
+            + EXPORT_FILENAME_BROWSER_SCRIPT,
+            encoding="utf-8",
+        )
+        dump = run_browser(
+            self.browser,
+            [
+                "--window-size=900,2200",
+                "--virtual-time-budget=20000",
+                "--dump-dom",
+                wrapper.resolve().as_uri(),
+            ],
+            timeout=180,
+        )
+        self.assertEqual(dump.returncode, 0, dump.stderr)
+        output = re.search(
+            r'<pre id="tg-export-filename-output">(.*?)</pre>', dump.stdout, re.S
+        )
+        self.assertIsNotNone(output, dump.stdout[-1500:])
+        status = json.loads(html_std.unescape(output.group(1)))
+        self.assertIsNone(status["error"], status["error"])
+        result = re.search(
+            r'<pre id="tg-export-filename-result">(.*?)</pre>', dump.stdout, re.S
+        )
+        self.assertIsNotNone(result, dump.stdout[-1500:])
+        data = json.loads(html_std.unescape(result.group(1)))
+        names = data["names"]
+        self.assertEqual(names["modelWide"], "token-galaxy-by-model-2027-01-15.png")
+        self.assertEqual(
+            names["modelSquare"], "token-galaxy-by-model-square-2027-01-15.png"
+        )
+        self.assertEqual(names["toolWide"], "token-galaxy-by-tool-2027-01-15.png")
+        self.assertEqual(
+            names["toolSquare"], "token-galaxy-by-tool-square-2027-01-15.png"
+        )
+        self.assertEqual(names["insights"], "token-insights-2027-01-15.png")
+        midnight = data["midnight"]
+        self.assertEqual(
+            midnight["previewName"], "token-galaxy-by-model-2027-01-15.png"
+        )
+        self.assertEqual(
+            midnight["savedName"], "token-galaxy-by-model-2027-01-16.png"
+        )
+        self.assertEqual(
+            midnight["clickName"], "token-galaxy-by-model-2027-01-16.png"
+        )
+        self.assertEqual(
+            data["repeat"],
+            {
+                "first": "token-galaxy-by-model-2027-01-16.png",
+                "second": "token-galaxy-by-model-2027-01-16.png",
+            },
+        )
 
 
 PROTOTYPE_TIE_PROBE = """

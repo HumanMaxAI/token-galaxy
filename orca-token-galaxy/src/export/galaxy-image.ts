@@ -82,7 +82,6 @@ export interface GalaxyExportSpec {
   showTotal: boolean
   width: number
   height: number
-  filename: string
   productTitle: string
   productSubtitle: string
   totalTokens: number
@@ -94,11 +93,6 @@ export interface GalaxyExportSpec {
   legend: GalaxyLegendEntry[]
   hiddenLegendCount: number
   moreLabel: string | null
-}
-
-/** Filename offered in the save dialog / browser download. */
-export function galaxyExportFilename(size: GalaxyExportSize): string {
-  return size === 'wide' ? 'token-galaxy-wide.png' : 'token-galaxy-square.png'
 }
 
 function modeCaption(mode: ValueMode): string | null {
@@ -168,7 +162,6 @@ export function buildGalaxyExportSpec(input: GalaxyExportInput): GalaxyExportSpe
     showTotal: input.showTotal,
     width: info.width,
     height: info.height,
-    filename: galaxyExportFilename(input.size),
     productTitle: PRODUCT_TITLE,
     productSubtitle: PRODUCT_SUBTITLE,
     totalTokens,

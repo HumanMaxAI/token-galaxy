@@ -16,6 +16,7 @@ import {
   drawGalaxyExport,
   type GalaxyExportSize
 } from '../export/galaxy-image'
+import { exportFilename } from '../export/filename'
 import {
   INSIGHTS_EXPORT_WIDTH_CSS,
   INSIGHTS_SECTION_ORDER,
@@ -56,6 +57,8 @@ export interface ExportUiOptions {
   getFontFamily(): string
   insightsFallback?: () => string | null
   saveImage?: SaveImageHandler
+  /** Returns the clock used for the default file name at save time. */
+  now?: () => Date
   limits?: ExportLimits
   onClose?: () => void
 }
@@ -73,7 +76,6 @@ interface ExportArtifact {
   bytes: Uint8Array
   width: number
   height: number
-  filename: string
 }
 
 const ZOOM_MIN = 0.2
@@ -359,6 +361,12 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
     retryAction = null
   }
 
+  function currentFilename(): string {
+    const view = options.getView()
+    const now = options.now ? options.now() : new Date()
+    return exportFilename(page, size, view.grp, now)
+  }
+
   function setBusy(next: boolean): void {
     busy = next
     loading.hidden = !next
@@ -545,8 +553,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
         artifact = {
           bytes,
           width: dims.width,
-          height: dims.height,
-          filename: spec.filename
+          height: dims.height
         }
         galaxyCanvas = canvas
         canvas.id = 'tg-export-galaxy-preview'
@@ -557,7 +564,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
         )
         galaxyPreview.append(canvas)
         overlay.dataset.exportTitle = spec.title
-        overlay.dataset.filename = spec.filename
+        overlay.dataset.filename = currentFilename()
         overlay.dataset.sections = ''
         overlay.dataset.state = 'ready'
         setBusy(false)
@@ -594,8 +601,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
         artifact = {
           bytes,
           width: dims.width,
-          height: dims.height,
-          filename: 'token-galaxy-insights.png'
+          height: dims.height
         }
         insightsCanvas = canvas
         canvas.id = 'tg-export-insights-preview'
@@ -606,7 +612,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
         )
         scroll.append(canvas)
         overlay.dataset.exportTitle = ''
-        overlay.dataset.filename = artifact.filename
+        overlay.dataset.filename = currentFilename()
         overlay.dataset.state = 'ready'
         setBusy(false)
         saveBtn.disabled = false
@@ -629,6 +635,8 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
   async function saveCurrent(): Promise<void> {
     if (!open || busy || saving || retryAction === 'refresh' || !artifact) return
     const current = artifact
+    const suggestedName = currentFilename()
+    overlay.dataset.filename = suggestedName
     saving = true
     clearNotice()
     saveBtn.disabled = true
@@ -638,7 +646,7 @@ export function createExportUi(options: ExportUiOptions): ExportUi {
       const start = current.bytes.byteOffset
       const data = current.bytes.buffer.slice(start, start + current.bytes.byteLength) as ArrayBuffer
       const result = await saveHandler({
-        suggestedName: current.filename,
+        suggestedName,
         mimeType: 'image/png',
         data
       })

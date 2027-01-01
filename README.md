@@ -59,7 +59,7 @@ header once data is loaded, under the product title **Token Galaxy** and its
 subtitle **My State of AI**. It opens a preview dialog that exports the current
 view offline, without reading any extra files or making network requests:
 
-The header shows the product version (`v0.6.0`) in small gray text beside
+The header shows the product version (`v0.6.1`) in small gray text beside
 **Token Galaxy** on both **Galaxy** and **Insights**, in the standalone page
 and the Orca plugin. Exported images contain only the title and subtitle; they
 never include the version.
@@ -85,6 +85,12 @@ never include the version.
   writing a file, and the live page is never changed. Oversized images
   (over 16,384 px on an edge or 64 MP), PNG failures and save failures show an
   explicit message with **Retry**; nothing is cropped or silently saved.
+- Default file names use the local date when **Save PNG** is clicked and the
+  current view: `token-galaxy-by-model-YYYY-MM-DD.png` or
+  `token-galaxy-by-tool-YYYY-MM-DD.png` (Square inserts `-square` before the
+  date), and `token-insights-YYYY-MM-DD.png` for Insights. Saving the same
+  view again on the same day suggests the same name; the save window can still
+  change it.
 - In the standalone page **Save PNG** downloads locally through a temporary
   blob link. In the Orca plugin it uses Orca's save dialog (`files.saveAs`),
   which needs a click and adds no capability to the plugin manifest.
@@ -274,7 +280,7 @@ production use, install a reviewed tag instead of tracking the default branch.
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.0
+git checkout v0.6.1
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 

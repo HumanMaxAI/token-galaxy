@@ -18,6 +18,7 @@ export const PUBLIC_ALLOWLIST_PATTERNS = [
   /^tsconfig\.json$/,
   /^\.gitattributes$/,
   /^\.gitignore$/,
+  /^images\/[^/]+\.(?:png|jpe?g|webp)$/,
   /^src\/(?:.+\/)*[^/]+\.(?:ts|css|html)$/,
   /^fixtures\/[^/]+\.json$/,
   /^tests\/(?:.+\/)*[^/]+\.(?:ts|html)$/
@@ -26,7 +27,7 @@ export const PUBLIC_ALLOWLIST_PATTERNS = [
 export const STALE_PHRASES = ['no worker', 'no log scanning', 'sandboxed-ui']
 
 export const PLUGIN_DESCRIPTION =
-  "Shows daily token usage per model from the Claude Code, Codex and DeepSeek Harness records on the computer running Orca. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
+  "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests."
 
 const FORBIDDEN_PATTERNS = [
   ['home_path', /\/Users\/[A-Za-z0-9._-]+\//],

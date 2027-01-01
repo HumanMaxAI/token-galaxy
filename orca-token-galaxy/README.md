@@ -81,7 +81,7 @@ From the public repository:
 ```sh
 git clone https://github.com/HumanMaxAI/token-galaxy
 cd token-galaxy
-git checkout v0.6.0
+git checkout v0.6.1
 orca plugin install "$PWD/orca-token-galaxy"
 ```
 
@@ -150,7 +150,7 @@ The panel follows the layout in `docs/design-prototype.html`:
 
 - Header with **Token Galaxy**, a **Galaxy | Insights** page switch (default
   Galaxy), **Save image** (visible once data is loaded), and **Import JSON**.
-  The product title **Token Galaxy** is followed by the version (`v0.6.0`) in
+  The product title **Token Galaxy** is followed by the version (`v0.6.1`) in
   small gray text beside the title and then the subtitle **My State of AI**
   (exact, no trailing period) at every panel width. The version stays visible
   on both **Galaxy** and **Insights** and on the standalone page, with or
@@ -201,7 +201,12 @@ The panel follows the layout in `docs/design-prototype.html`:
     shows its save dialog and the plugin never learns the path. This host
     method needs a click and adds no capability to the manifest (still only
     `storage:own`); cancelled save dialogs write nothing and keep the dialog
-    open with a notice.
+    open with a notice. The suggested name uses the local date when Save PNG
+    is clicked: `token-galaxy-by-model-YYYY-MM-DD.png` or
+    `token-galaxy-by-tool-YYYY-MM-DD.png` (Square inserts `-square` before the
+    date), and `token-insights-YYYY-MM-DD.png` for Insights. The save dialog
+    can still change it; saving the same view again on the same day suggests
+    the same name.
 - **Insights** page follows `docs/insights-prototype.html` and has ten blocks:
   four totals (tokens recorded, models used, cache share, and open-weight cost
   from DeepSeek), **Top models**, **Share by lab**, **Weekly champions**,

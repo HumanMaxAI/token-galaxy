@@ -1,3 +1,3 @@
 """Token Galaxy: offline local usage page and sanitized usage collectors."""
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"

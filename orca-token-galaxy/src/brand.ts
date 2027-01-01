@@ -6,4 +6,4 @@
 
 export const PRODUCT_TITLE = 'Token Galaxy'
 export const PRODUCT_SUBTITLE = 'My State of AI'
-export const PRODUCT_VERSION = '0.6.0'
+export const PRODUCT_VERSION = '0.6.1'
