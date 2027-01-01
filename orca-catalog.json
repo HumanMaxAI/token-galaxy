@@ -10,19 +10,19 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/HumanMaxAI/token-galaxy.git",
-        "ref": "v0.6.0",
+        "ref": "v0.6.1",
         "path": "orca-token-galaxy"
       },
-      "description": "See which AI models you used, and how much, over time. Reads daily token totals from local Claude Code, Codex and DeepSeek Harness records.",
+      "description": "Shows daily token usage per model across your AI coding tools. Reads Claude Code, Codex and DeepSeek Harness records automatically. Gemini CLI, OpenCode (including models used through OpenRouter), Antigravity and Cursor usage can be added by importing JSON files made with the scripts in the GitHub repository. Runs a background program with your user account's access; it is written to only read usage records and makes no network requests.",
       "categories": [
         "panels",
         "analytics"
       ],
       "releases": [
         {
-          "version": "0.6.0",
-          "commit": "512c73c468d67dacbbab048f143bbc958a749494",
-          "contentHash": "29de6a83b829e79cd8e3082c7df4de4b0216a0288aadf4710b815672b5de0e93",
+          "version": "0.6.1",
+          "commit": "0c5042dd38f9a9d477be2b5ebbacfc7ef9815b11",
+          "contentHash": "670155141d5b64e514c25e7f67e3aed8f7bd10e920c69efece0b092c3f67453e",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.325",
           "name": "Token Galaxy",
@@ -38,10 +38,10 @@
           "license": "MIT",
           "repository": "https://github.com/HumanMaxAI/token-galaxy",
           "updatedAt": "2026-12-29",
-          "changelog": "Reads local Claude Code, Codex and DeepSeek Harness token totals automatically, with a new Local usage card. Imported data from 0.5.0 stays. Now runs plugin code on your computer, so Orca shows Full access.",
+          "changelog": "Updated the marketplace description, added the cover and screenshots, and gave saved images file names with the view and date.",
           "images": {
             "cover": {
-              "path": "assets/orca/cover.png",
+              "path": "orca-token-galaxy/images/cover.png",
               "alt": "Token Galaxy cover: a year of AI model usage as flowing colored bands, with demo data",
               "sha256": "19505b3bbb981e63e8815f320914af161ca5f7fd42624979217d78e4810314fd",
               "width": 1600,
@@ -49,14 +49,14 @@
             },
             "screenshots": [
               {
-                "path": "assets/orca/galaxy.png",
+                "path": "orca-token-galaxy/images/galaxy.png",
                 "alt": "The Galaxy view showing token usage per model by month, with demo data",
                 "sha256": "42c5ef3dfb728d65e054da2edabd64952ddb653fceaa8c77fd06a5a825958ff1",
                 "width": 2800,
                 "height": 1210
               },
               {
-                "path": "assets/orca/insights.png",
+                "path": "orca-token-galaxy/images/insights.png",
                 "alt": "The Insights view with charts about model usage, with demo data",
                 "sha256": "a99180d226b023a68f6965b03d92bc39f45fa3a6f286e0b9fef6818fdfb53361",
                 "width": 2800,
